@@ -27,6 +27,26 @@
 #include "shell-ast.h"
 #include "utils.h"
 
+
+// WHAT WE NEED BASED ON THE VIDEO, SPECS, AND CODE WE HAVE
+/*
+    a way to stop jobs and keep track of them
+    a way to execute the jobs based on the commands given in the command line
+    a way to create the pipelines we need
+    a way to handle all the child errors in the handle_child_status
+
+
+
+
+*/
+
+
+
+
+
+
+
+
 static void handle_child_status(pid_t pid, int status);
 
 static void
@@ -40,6 +60,7 @@ usage(char *progname)
 }
 
 /* Build a prompt */
+// Possibility for a custom prompt?
 static char *
 build_prompt(void)
 {
@@ -257,7 +278,28 @@ handle_child_status(pid_t pid, int status)
      *         num_processes_alive if appropriate.
      *         If a process was stopped, save the terminal state.
      */
+    struct job* jobs = NULL; // Job variable
 
+    if(jobs == NULL){ // If no job exists with that pid
+        utils_fatal_error("No current jobs match this pid")
+    }
+    else{ // There exists a job with the pid
+
+        //here is where we would check the noted WIF* errors
+        /* NOTED WIF* errors website:
+                https://www.gnu.org/software/libc/manual/html_node/Process-Completion-Status.html
+                we need the WIFSIGNALED as is noted in specs
+                    - Look into the signal messeges that can be passed
+                    - signal numbers can be found at: (may be helpful)
+                        https://faculty.cs.niu.edu/~hutchins/csci480/signals.htm#:~:text=SIGINT%20is%20a%20signal%20generated,the%20alarm%20function%20goes%20off.
+                we need WIFSTOPPED for the stopped jobs
+        */
+
+       //based on the specs and lecture we know that a job can be:
+       //                                    done and finished (WIFEXITED)
+       //                                    terminated for some error/signal or (WIFSIGNALED)
+       //                                    stopped by the user (WIFSTOPPED)
+    }
 }
 
 int

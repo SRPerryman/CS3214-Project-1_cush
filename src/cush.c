@@ -87,6 +87,17 @@ static struct list job_list;
 
 static struct job * jid2job[MAXJOBS];
 
+// Stopped job variables
+static int num_of_stp_j = 0; // the total number of stopped jobs 
+static int stp_j[MAXJOBS]; //an array to store all the stopped jobs
+
+// This code adds the passed job id to the stopped job array and increments the number of stopped jobs by 1
+static void
+add_to_stp_array(int job_id){
+    stp_j[num_of_stp_j] = job_id;
+    num_of_stp_j += 1;
+}
+
 /* Return job corresponding to jid */
 static struct job * 
 get_job_from_jid(int jid)

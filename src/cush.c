@@ -5,10 +5,6 @@
  * Virginia Tech.  Augmented to use posix_spawn in Fall 2021.
  */
 
-
-// THIS IS A TEST COMMENT FOR PUSHING TO GIT
-
-
 #define _GNU_SOURCE    1
 #include <stdio.h>
 #include <readline/readline.h>
@@ -26,7 +22,7 @@
 #include "signal_support.h"
 #include "shell-ast.h"
 #include "utils.h"
-
+#include "spawn.h"
 
 // WHAT WE NEED BASED ON THE VIDEO, SPECS, AND CODE WE HAVE
 /*
@@ -34,20 +30,10 @@
     a way to execute the jobs based on the commands given in the command line
     a way to create the pipelines we need
     a way to handle all the child errors in the handle_child_status
-
-
-
-
 */
 
-
-
-
-
-
-
-
 static void handle_child_status(pid_t pid, int status);
+static int builtin_check(char *cmd_name);
 
 static void
 usage(char *progname)
@@ -74,6 +60,7 @@ enum job_status {
     STOPPED,        /* job is stopped via SIGSTOP */
     NEEDSTERMINAL,  /* job is stopped because it was a background job
                        and requires exclusive terminal access */
+    FINISHED        /* job is finished in the background */
 };
 
 struct job {
@@ -155,6 +142,8 @@ get_status(enum job_status status)
         return "Stopped";
     case NEEDSTERMINAL:
         return "Stopped (tty)";
+    case FINISHED:
+        return "Done";
     default:
         return "Unknown";
     }
@@ -280,8 +269,8 @@ handle_child_status(pid_t pid, int status)
      */
     struct job* jobs = NULL; // Job variable
 
-    if(jobs == NULL){ // If no job exists with that pid
-        utils_fatal_error("No current jobs match this pid")
+    if (jobs == NULL) { // If no job exists with that pid
+        utils_fatal_error("No current jobs match this pid");
     }
     else{ // There exists a job with the pid
 
@@ -357,6 +346,51 @@ main(int ac, char *av[])
             continue;
         }
 
+        /* Loops through the current ast_command_line struct and
+           checks through each pipeline ("job"). For each pipeline,
+           (which is separated by a ";"), iterate through each command
+           and check the command's argv[0] for the name of the command
+           to run. Send this word into the builtin function check and 
+           if it sees it is a built-in command, run the corresponding
+           function.
+           
+           Idea(s):
+            for (ast_pipeline in ast_command_line) {
+                for (ast_command in ast_pipeline) {
+                    if (ast_command->argv[0] is built_in) {
+                        call corresponding built_in function
+                    }
+                }
+            }
+           */
+        struct list_elem *curr_pipe;
+        for (curr_pipe = list_begin(&(cline->pipes)); curr_pipe != list_end(&(cline->pipes)); curr_pipe = list_next(curr_pipe)) {
+            struct ast_pipeline *pipeline = list_entry(curr_pipe, struct ast_pipeline, elem);
+            struct list_elem *curr_cmd;
+            for (curr_cmd = list_begin(&pipeline->commands); curr_cmd != list_end(&pipeline->commands); curr_cmd = list_next(curr_cmd)) {
+                struct ast_command *command = list_entry(curr_cmd, struct ast_command, elem);
+                int builtin_result = builtin_check(command->argv[0]);
+                switch (builtin_result) {
+                    case 0:
+                        return 0;
+                    case 1:
+                        // run foreground(struct job*, char*)
+                        break;
+                    case 2: 
+                        // run background();
+                        break;
+                    case 3:
+                        break;
+                    case 4:
+                        break;
+                    case 5:
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+
         ast_command_line_print(cline);      /* Output a representation of
                                                the entered command line */
 
@@ -371,4 +405,66 @@ main(int ac, char *av[])
         ast_command_line_free(cline);
     }
     return 0;
+}
+
+/* This function checks for all built-ins and runs their 
+ * corresponding built-in function implementations 
+ */
+static int
+builtin_check(char *cmd_name) {
+    if (strcmp(cmd_name, "fg") == 0) {
+        return 1;
+    } else if (strcmp(cmd_name, "bg") == 0) {
+        return 2;
+    } else if (strcmp(cmd_name, "jobs") == 0) {
+        return 3;
+    } else if (strcmp(cmd_name, "kill") == 0) {
+        return 4;
+    } else if (strcmp(cmd_name, "stop") == 0) {
+        return 5;
+    } else if (strcmp(cmd_name, "exit") == 0) {
+        return 0;
+    } else {
+        printf("%s: No such file or directory\n", cmd_name);
+        return -1;
+    }
+}
+
+/* This is the self-implementation of the fg built-in, called
+ * either when bringing a job to the foreground, or simply when
+ * starting a job that needs to run in the background.
+ * 
+ * Takes the jid, use jid2job on it to get the job structure,
+ * and call its pipeline 
+ */
+static void 
+foreground(struct job *job, char *jid) {
+    if (jid == NULL) {
+        printf("fg: job id missing\n");
+        return;
+    }
+    if (strcmp(jid, "0") == 0) {
+        printf("fg %s: No such job\n", jid);
+        return;
+    }
+    int job_id = atoi(jid);
+    if (job_id == 0) {
+        printf("fg: usage fg <job>");
+        return;
+    } else if (jid2job[job_id] == NULL) {
+        printf("fg %d: No such job\n", job_id);
+        return;
+    } else {
+        /* If child is stopped, send SIGCONT to pgrp.
+         * Then regardless, bring background job to
+         * foreground and give job terminal control.
+         * 
+         * Additionally, call wait_for_job() on the job.
+         */
+    }
+}
+
+static void
+background(struct job *job) {
+
 }

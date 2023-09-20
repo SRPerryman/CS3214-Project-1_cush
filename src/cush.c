@@ -30,6 +30,8 @@
     a way to execute the jobs based on the commands given in the command line
     a way to create the pipelines we need
     a way to handle all the child errors in the handle_child_status
+
+    Test commit
 */
 
 static void handle_child_status(pid_t pid, int status);

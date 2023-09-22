@@ -35,7 +35,6 @@
 */
 
 static void handle_child_status(pid_t pid, int status);
-static int builtin_check(char *cmd_name);
 
 static void
 usage(char *progname)
@@ -86,6 +85,24 @@ struct job {
 static struct list job_list;
 
 static struct job * jid2job[MAXJOBS];
+/* To keep track of the number of jobs alive.
+   Will be used for the jobs built-in. 
+   Uncomment once starting to use for jobs. */
+static int jobs_alive = 0;
+
+//////////////////////////////////////////////////////////////////
+/*     Declarations for our personal functions will go here     */
+//////////////////////////////////////////////////////////////////
+
+static void cmd_line_handler(struct ast_command_line * cline);
+static int builtin_check(char *cmd_name);
+static void foreground(struct job *job, char *jid);
+static void background(struct job *job, char *jid);
+static void jobs(void);
+
+//////////////////////////////////////////////////////////////////
+/*     Declarations for our personal functions will go here     */
+//////////////////////////////////////////////////////////////////
 
 // Stopped job variables
 static int num_of_stp_job = 0; // the total number of stopped jobs 
@@ -394,50 +411,19 @@ main(int ac, char *av[])
             continue;
         }
 
-        /* Loops through the current ast_command_line struct and
-           checks through each pipeline ("job"). For each pipeline,
-           (which is separated by a ";"), iterate through each command
-           and check the command's argv[0] for the name of the command
-           to run. Send this word into the builtin function check and 
-           if it sees it is a built-in command, run the corresponding
-           function.
-           
-           Idea(s):
-            for (ast_pipeline in ast_command_line) {
-                for (ast_command in ast_pipeline) {
-                    if (ast_command->argv[0] is built_in) {
-                        call corresponding built_in function
-                    }
-                }
-            }
-           */
-        struct list_elem *curr_pipe;
-        for (curr_pipe = list_begin(&(cline->pipes)); curr_pipe != list_end(&(cline->pipes)); curr_pipe = list_next(curr_pipe)) {
-            struct ast_pipeline *pipeline = list_entry(curr_pipe, struct ast_pipeline, elem);
-            struct list_elem *curr_cmd;
-            for (curr_cmd = list_begin(&pipeline->commands); curr_cmd != list_end(&pipeline->commands); curr_cmd = list_next(curr_cmd)) {
-                struct ast_command *command = list_entry(curr_cmd, struct ast_command, elem);
-                int builtin_result = builtin_check(command->argv[0]);
-                switch (builtin_result) {
-                    case 0:
-                        return 0;
-                    case 1:
-                        // run foreground(struct job*, char*)
-                        break;
-                    case 2: 
-                        // run background();
-                        break;
-                    case 3:
-                        break;
-                    case 4:
-                        break;
-                    case 5:
-                        break;
-                    default:
-                        break;
-                }
-            }
-        }
+        /* struct ast_command_line : cline
+         * Process:
+         *      (1) Loop through all the struct ast_pipelines
+         *      (2) Get first ast_command in each ast_pipeline and determine
+         *          if ast_pipeline represents a job or a builtin 
+         *          - Use: (builtin_check(command->argv[0]))
+         *      (3) If builtin_check returns one of valid integers (see switch below),
+         *          execute built-in command
+         *      (3) Else, if builtin_check returns invalid (-1), create job using the
+         *          ast_pipeline.
+         * See numbering inside cmd_line_handler to see process.
+         */
+        cmd_line_handler(cline);
 
         ast_command_line_print(cline);      /* Output a representation of
                                                the entered command line */
@@ -455,8 +441,8 @@ main(int ac, char *av[])
     return 0;
 }
 
-/* This function checks for all built-ins and runs their 
- * corresponding built-in function implementations 
+/* This function checks for all built-ins and returns
+ * an int signifying what command was sent in.
  */
 static int
 builtin_check(char *cmd_name) {
@@ -475,6 +461,47 @@ builtin_check(char *cmd_name) {
     } else {
         printf("%s: No such file or directory\n", cmd_name);
         return -1;
+    }
+}
+
+/* This function will handle the process of calling all other functions,
+ * including if all the pipelines are jobs or built-ins.
+ */
+static void 
+cmd_line_handler(struct ast_command_line * cline) {
+    struct list_elem *curr_pipe;
+    /* (1) Loop through all the struct ast_pipelines */
+    for (curr_pipe = list_begin(&(cline->pipes)); curr_pipe != list_end(&(cline->pipes)); curr_pipe = list_next(curr_pipe)) {
+        /* (2) Get the first struct ast_command from each pipeline */
+        struct ast_pipeline *pipeline = list_entry(curr_pipe, struct ast_pipeline, elem);
+        struct list_elem *curr_cmd = list_begin(&pipeline->commands);
+        struct ast_command * first_command = list_entry(curr_cmd, struct ast_command, elem);
+        /* (2) and determine if the command is a job or a built-in. */
+        int parsed = builtin_check(first_command-> argv[0]);
+        switch (parsed) {
+            /* (3) If builtin_check returns a valid int, call the corresponding function */
+            struct job *newjob;
+            case 0: /* argv[0] = "exit" */
+                exit(0);
+            case 1: /* argv[0] = "fg" */
+                foreground(newjob, first_command->argv[1]);
+                break;
+            case 2: /* argv[0] = "bg" */
+                background(newjob, first_command->argv[1]);
+                break;
+            case 3: /* argv[0] = "jobs" */
+                jobs();
+                break;
+            case 4: /* argv[0] = "kill" */
+                break;
+            case 5: /* argv[0] = "stop" */
+                break;
+            /* Else, posix_spawn the job */
+            default: /* argv[0] is not a built-in */
+                for (; curr_cmd != list_end(&pipeline->commands); curr_cmd = list_next(curr_cmd)) {        
+                }
+                break;
+        }    
     }
 }
 
@@ -497,9 +524,9 @@ foreground(struct job *job, char *jid) {
     }
     int job_id = atoi(jid);
     if (job_id == 0) {
-        printf("fg: usage fg <job>");
+        printf("fg: usage fg <job>\n");
         return;
-    } else if (jid2job[job_id] == NULL) {
+    } else if (job_id < 0 || jid2job[job_id] == NULL) {
         printf("fg %d: No such job\n", job_id);
         return;
     } else {
@@ -510,9 +537,42 @@ foreground(struct job *job, char *jid) {
          * Additionally, call wait_for_job() on the job.
          */
     }
+    return;
 }
 
-static void
-background(struct job *job) {
 
+static void
+background(struct job *job, char *jid) {
+    if (jid == NULL) {
+        printf("bg: job id missing\n");
+        return;
+    }
+    if (strcmp(jid, "0") == 0) {
+        printf("bg %s: No such job\n", jid);
+        return;
+    }
+    int job_id = atoi(jid);
+    if (job_id == 0) {
+        printf("bg: usage bg <job>\n");
+        return;
+    } else if (job_id < 0 || jid2job[job_id] == NULL) {
+        printf("bg %d: No such job\n", job_id);
+        return;
+    } else {
+        /* If provided a valid jobid, set the job's status to
+         * BACKGROUND (it should be STOPPED from a CTRL+Z or STOP).
+         * If job is already in background, print
+         * "bg: <jobid> already in background"
+         */
+    }
+    return;
+}
+
+
+static void
+jobs(void) {
+    for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
+        struct job * to_print = list_entry(e, struct job, elem);
+        print_job(to_print);
+    }
 }

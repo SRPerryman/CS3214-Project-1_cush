@@ -147,11 +147,12 @@ rem_from_stpped_arr(struct job *job){
 
         if(stopped_job == true){
             // we have to remove the job from the array then, if I remember my cs2505 correctly we have to shift the array over
-            if(){
+            if( i < num_of_stp_job - 1){
+                stpped_jobs[i] = stpped_jobs[i+1];
 
             }
-            else if(){
-
+            else if( i == num_of_stp_job - 1){
+                stpped_jobs[i] = 0;
             }
         }
     }

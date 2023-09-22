@@ -105,8 +105,8 @@ static void jobs(void);
 //////////////////////////////////////////////////////////////////
 
 // Stopped job variables
-static int num_of_stp_job = 0; // the total number of stopped jobs 
-static int stpped_jobs[MAXJOBS]; //an array to store all the stopped jobs
+// static int num_of_stp_job = 0; // the total number of stopped jobs 
+// static int stpped_jobs[MAXJOBS]; //an array to store all the stopped jobs
 
 /* Return job corresponding to jid */
 static struct job * 
@@ -139,45 +139,45 @@ add_job(struct ast_pipeline *pipe)
 }
 
 
-/* Add a stopped job
-* This should be called to add a job to the array once it has been stopped
-* that way we can keep track of what jobs have been stopped
-*/
-static void
-add_to_stpped_arr(struct job *job){
-    int job_id = job->jid
-    stpped_jobs[num_of_stp_job] = job_id;
-    num_of_stp_job +=1;
-}
-/* Removes a job from the stopped job array */
-static void
-rem_from_stpped_arr(struct job *job){
-    int job_id = job->jid
-    int i =0;
-    bool stopped_job = false;
+// /* Add a stopped job
+// * This should be called to add a job to the array once it has been stopped
+// * that way we can keep track of what jobs have been stopped
+// */
+// static void
+// add_to_stpped_arr(struct job *job){
+//     int job_id = job->jid
+//     stpped_jobs[num_of_stp_job] = job_id;
+//     num_of_stp_job +=1;
+// }
+// /* Removes a job from the stopped job array */
+// static void
+// rem_from_stpped_arr(struct job *job){
+//     int job_id = job->jid
+//     int i =0;
+//     bool stopped_job = false;
 
-    while(i < num_of_stp_job){
+//     while(i < num_of_stp_job){
         
-        if( job_id == stpped_jobs[i]){
-            stopped_job = true;
-        }
+//         if( job_id == stpped_jobs[i]){
+//             stopped_job = true;
+//         }
 
-        if(stopped_job == true){
-            // we have to remove the job from the array then, if I remember my cs2505 correctly we have to shift the array over
-            if( i < num_of_stp_job - 1){
-                stpped_jobs[i] = stpped_jobs[i+1];
+//         if(stopped_job == true){
+//             // we have to remove the job from the array then, if I remember my cs2505 correctly we have to shift the array over
+//             if( i < num_of_stp_job - 1){
+//                 stpped_jobs[i] = stpped_jobs[i+1];
 
-            }
-            else if( i == num_of_stp_job - 1){
-                stpped_jobs[i] = 0;
-            }
-        }
-    }
-    // once it finished the while loop if they found a matching job and removed it decrement the number of stopped jobs
-    if(stopped_job == true){
-        num_of_stp_job -= 1;
-    }
-}
+//             }
+//             else if( i == num_of_stp_job - 1){
+//                 stpped_jobs[i] = 0;
+//             }
+//         }
+//     }
+//     // once it finished the while loop if they found a matching job and removed it decrement the number of stopped jobs
+//     if(stopped_job == true){
+//         num_of_stp_job -= 1;
+//     }
+// }
 
 
 /* Delete a job.

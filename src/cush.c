@@ -85,16 +85,12 @@ struct job {
 static struct list job_list;
 
 static struct job * jid2job[MAXJOBS];
-/* To keep track of the number of jobs alive.
-   Will be used for the jobs built-in. 
-   Uncomment once starting to use for jobs. */
-static int jobs_alive = 0;
 
 //////////////////////////////////////////////////////////////////
 /*     Declarations for our personal functions will go here     */
 //////////////////////////////////////////////////////////////////
 
-static void cmd_line_handler(struct ast_command_line * cline);
+static void cmd_line_handler(struct ast_command_line *cline);
 static int builtin_check(char *cmd_name);
 static void foreground(struct job *job, char *jid);
 static void background(struct job *job, char *jid);
@@ -137,7 +133,6 @@ add_job(struct ast_pipeline *pipe)
     abort();
     return NULL;
 }
-
 
 // /* Add a stopped job
 // * This should be called to add a job to the array once it has been stopped
@@ -468,7 +463,7 @@ builtin_check(char *cmd_name) {
  * including if all the pipelines are jobs or built-ins.
  */
 static void 
-cmd_line_handler(struct ast_command_line * cline) {
+cmd_line_handler(struct ast_command_line *cline) {
     struct list_elem *curr_pipe;
     /* (1) Loop through all the struct ast_pipelines */
     for (curr_pipe = list_begin(&(cline->pipes)); curr_pipe != list_end(&(cline->pipes)); curr_pipe = list_next(curr_pipe)) {

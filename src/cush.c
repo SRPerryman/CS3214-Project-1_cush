@@ -329,7 +329,17 @@ handle_child_status(pid_t pid, int status)
      *         num_processes_alive if appropriate.
      *         If a process was stopped, save the terminal state.
      */
+    struct list_elem *jb; // Job List variable
     struct job* jobs = NULL; // Job variable
+
+    // We have to loop through the job list to find the job witht eh correct pid
+    for( jb = list_begin(&job_list); jb != list_end(&job_list); jb = list_next(jb)){
+        jobs = list_entry(jb, struct job, elem);
+        if(jobs->jid == pid){
+            break;
+        }
+        jobs = NULL;
+    }
 
     if (jobs == NULL) { // If no job exists with that pid
         utils_fatal_error("No current jobs match this pid");
@@ -350,6 +360,64 @@ handle_child_status(pid_t pid, int status)
        //                                    done and finished (WIFEXITED)
        //                                    terminated for some error/signal or (WIFSIGNALED)
        //                                    stopped by the user (WIFSTOPPED)
+
+
+        if(WIFEXITED(status)){ // if the program exited then the number of processes alive drops by one and nothing else cause it was successful
+            jobs->num_processes_alive -= 1;
+        }
+        else if(WIFSIGNALED(status)){
+            // Here we need to take into consideration if a signal killed the child process and give the error message accordingly
+            /* Most Popular signals
+                - 2, interupt from keyboard (ie Ctrl + C)
+                - 6, aborted process
+                - 8, floating point exception
+                - 9, forced-termination signal
+                - 11, Segfault
+                - 15, process termination
+
+            */
+            if(WTERMSIG(status) == 2){ // interupt from keyboard (ie Ctrl + C)
+                utils_error("process interupted by user\n");
+            }
+            else if(WTERMSIG(status) == 6){ // process was aborted
+                utils_error("process aborted\n");
+            }
+            else if(WTERMSIG(status) == 8){ // encountered floating point exception
+                utils_error("floating point exception\n");
+            }
+            else if(WTERMSIG(status) == 9){ // process was forcfully terminated
+                utils_error("Forced-process termination\n");
+            }
+            else if(WTERMSIG(status) == 11){ // encountered seg fault
+                utils_error("Seg Fault\n");
+            }
+            else if(WTERMSIG(status) == 15){ // got the termination signal
+                utils_error("Process termination\n");
+            }
+            else{ // print statement for any other signals that we missed
+                printf(WTERMSIG(status));
+            }
+            jobs->num_processes_alive -= 1;
+        }
+        else if(WIFSTOPPED(status)){
+            /* This is where it would fall if the job was stopped
+                we need to:
+                    1. set the status
+                    2. get the signal that stopped it
+                    3. was the job stopped in the fore or background
+
+            */
+           // NOTE THIS STILL NEEDS WORK I BELEIVE.
+            jobs->status = STOPPED; // set stuatus
+            int signal = WSTOPSIG(status); // get signal
+            if(jobs->status == FOREGROUND){
+                print_job(jobs);
+            }
+            else{
+                print_job(jobs);
+            }
+        }
+        termstate_give_terminal_back_to_shell();// return the terminal to the shell once finished
     }
 }
 

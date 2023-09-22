@@ -88,32 +88,8 @@ static struct list job_list;
 static struct job * jid2job[MAXJOBS];
 
 // Stopped job variables
-static int num_of_stp_j = 0; // the total number of stopped jobs 
-static int stp_j[MAXJOBS]; //an array to store all the stopped jobs
-
-// This code adds the passed job id to the stopped job array and increments the number of stopped jobs by 1
-static void
-add_to_stp_array(int job_id){
-    stp_j[num_of_stp_j] = job_id;
-    num_of_stp_j += 1;
-}
-
-static void
-rmv_from_stp_array(int job_id){
-
-    bool stpped_job = false; // a check to see if the stopped job is in the array
-    int i = 0; // index to loop through the stopped job array
-
-    // loop through the job array
-    while( i < num_of_stp_j){
-        
-        if( job_id == stp_j[i]){
-            stpped_job = true;
-        }
-    }
-
-
-}
+static int num_of_stp_job = 0; // the total number of stopped jobs 
+static int stpped_jobs[MAXJOBS]; //an array to store all the stopped jobs
 
 /* Return job corresponding to jid */
 static struct job * 
@@ -144,6 +120,47 @@ add_job(struct ast_pipeline *pipe)
     abort();
     return NULL;
 }
+
+
+/* Add a stopped job
+* This should be called to add a job to the array once it has been stopped
+* that way we can keep track of what jobs have been stopped
+*/
+static void
+add_to_stpped_arr(struct job *job){
+    int job_id = job->jid
+    stpped_jobs[num_of_stp_job] = job_id;
+    num_of_stp_job +=1;
+}
+/* Removes a job from the stopped job array */
+static void
+rem_from_stpped_arr(struct job *job){
+    int job_id = job->jid
+    int i =0;
+    bool stopped_job = false;
+
+    while(i < num_of_stp_job){
+        
+        if( job_id == stpped_jobs[i]){
+            stopped_job = true;
+        }
+
+        if(stopped_job == true){
+            // we have to remove the job from the array then, if I remember my cs2505 correctly we have to shift the array over
+            if(){
+
+            }
+            else if(){
+
+            }
+        }
+    }
+    // once it finished the while loop if they found a matching job and removed it decrement the number of stopped jobs
+    if(stopped_job == true){
+        num_of_stp_job -= 1;
+    }
+}
+
 
 /* Delete a job.
  * This should be called only when all processes that were

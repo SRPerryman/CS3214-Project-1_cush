@@ -98,6 +98,23 @@ add_to_stp_array(int job_id){
     num_of_stp_j += 1;
 }
 
+static void
+rmv_from_stp_array(int job_id){
+
+    bool stpped_job = false; // a check to see if the stopped job is in the array
+    int i = 0; // index to loop through the stopped job array
+
+    // loop through the job array
+    while( i < num_of_stp_j){
+        
+        if( job_id == stp_j[i]){
+            stpped_job = true;
+        }
+    }
+
+
+}
+
 /* Return job corresponding to jid */
 static struct job * 
 get_job_from_jid(int jid)

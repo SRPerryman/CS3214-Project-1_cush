@@ -92,9 +92,11 @@ static struct job * jid2job[MAXJOBS];
 
 static void cmd_line_handler(struct ast_command_line *cline);
 static int builtin_check(char *cmd_name);
-static void foreground(struct job *job, char *jid);
-static void background(struct job *job, char *jid);
+static void foreground(char *jid);
+static void background(char *jid);
 static void jobs(void);
+static void kill(char *jid);
+static void stop(char *jid);
 
 //////////////////////////////////////////////////////////////////
 /*     Declarations for our personal functions will go here     */
@@ -479,20 +481,22 @@ cmd_line_handler(struct ast_command_line *cline) {
             case 0: /* argv[0] = "exit" */
                 exit(0);
             case 1: /* argv[0] = "fg" */
-                foreground(newjob, first_command->argv[1]);
+                foreground(first_command->argv[1]);
                 break;
             case 2: /* argv[0] = "bg" */
-                background(newjob, first_command->argv[1]);
+                background(first_command->argv[1]);
                 break;
             case 3: /* argv[0] = "jobs" */
                 jobs();
                 break;
             case 4: /* argv[0] = "kill" */
+                kill(first_command->argv[1]);
                 break;
             case 5: /* argv[0] = "stop" */
+                kill(first_command->argv[1]);
                 break;
             /* Else, posix_spawn the job */
-            default: /* argv[0] is not a built-in */
+            default: /* argv[0] is not a built-in, -1 returns */
                 for (; curr_cmd != list_end(&pipeline->commands); curr_cmd = list_next(curr_cmd)) {        
                 }
                 break;
@@ -508,7 +512,7 @@ cmd_line_handler(struct ast_command_line *cline) {
  * and call its pipeline 
  */
 static void 
-foreground(struct job *job, char *jid) {
+foreground(char *jid) {
     if (jid == NULL) {
         printf("fg: job id missing\n");
         return;
@@ -537,7 +541,7 @@ foreground(struct job *job, char *jid) {
 
 
 static void
-background(struct job *job, char *jid) {
+background(char *jid) {
     if (jid == NULL) {
         printf("bg: job id missing\n");
         return;
@@ -570,4 +574,54 @@ jobs(void) {
         struct job * to_print = list_entry(e, struct job, elem);
         print_job(to_print);
     }
+}
+
+
+static void
+kill(char *jid) {
+    if (jid == NULL) {
+        printf("kill: job id missing\n");
+        return;
+    }
+    if (strcmp(jid, "0") == 0) {
+        printf("kill %s: No such job\n", jid);
+        return;
+    }
+    int job_id = atoi(jid);
+    if (job_id == 0) {
+        printf("kill: usage kill <job>\n");
+        return;
+    } else if (job_id < 0 || jid2job[job_id] == NULL) {
+        printf("kill %d: No such job\n", job_id);
+        return;
+    } else {
+        /* If provided a valid jobid, set the job's status to TERMINATED
+         */
+    }
+    return;
+}
+
+
+static void
+stop(char *jid) {
+    if (jid == NULL) {
+        printf("kill: job id missing\n");
+        return;
+    }
+    if (strcmp(jid, "0") == 0) {
+        printf("kill %s: No such job\n", jid);
+        return;
+    }
+    int job_id = atoi(jid);
+    if (job_id == 0) {
+        printf("kill: usage kill <job>\n");
+        return;
+    } else if (job_id < 0 || jid2job[job_id] == NULL) {
+        printf("kill %d: No such job\n", job_id);
+        return;
+    } else {
+        /* If provided a valid jobid, set the job's status to STOPPED
+         */
+    }
+    return;
 }

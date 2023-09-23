@@ -72,7 +72,7 @@ struct job {
     int  num_processes_alive;   /* The number of processes that we know to be alive */
     struct termios saved_tty_state;  /* The state of the terminal when this job was 
                                         stopped after having been in foreground */
-
+    pid_t * processes;
     /* Add additional fields here if needed. */
 };
 
@@ -120,6 +120,7 @@ add_job(struct ast_pipeline *pipe)
     struct job * job = malloc(sizeof *job);
     job->pipe = pipe;
     job->num_processes_alive = 0;
+    job->processes = calloc(list_size(&pipe->commands), sizeof(pid_t));
     list_push_back(&job_list, &job->elem);
     for (int i = 1; i < MAXJOBS; i++) {
         if (jid2job[i] == NULL) {
@@ -145,6 +146,7 @@ delete_job(struct job *job)
     jid2job[jid]->jid = -1;
     jid2job[jid] = NULL;
     ast_pipeline_free(job->pipe);
+    free(job->processes);
     free(job);
 }
 
@@ -509,31 +511,44 @@ cmd_line_handler(struct ast_command_line *cline) {
         struct ast_pipeline *curr_pipe = list_entry(e, struct ast_pipeline, elem);
         struct list_elem *curr_cmd = list_begin(&curr_pipe->commands);
         struct ast_command * first_command = list_entry(curr_cmd, struct ast_command, elem);
+
         /* (2) and determine if the command is a job or a built-in. */
         int parsed = builtin_check(first_command-> argv[0]);
 
         switch (parsed) {
-            /* (3) If builtin_check returns a valid int, call the corresponding function */
-            case 0: /* argv[0] = "exit" */
+
+            case 0:
                 exit(0);
-            case 1: /* argv[0] = "fg" */
+
+            case 1:
                 foreground(first_command->argv[1]);
                 break;
-            case 2: /* argv[0] = "bg" */
+
+            case 2: 
                 background(first_command->argv[1]);
                 break;
-            case 3: /* argv[0] = "jobs" */
+
+            case 3:
                 jobs();
                 break;
-            case 4: /* argv[0] = "kill" */
+
+            case 4: 
                 kill_builtin(first_command->argv[1]);
                 break;
-            case 5: /* argv[0] = "stop" */
+
+            case 5:
                 stop(first_command->argv[1]);
                 break;
-            /* Else, posix_spawn the job */
-            default: /* argv[0] is not a built-in, -1 returns */
-                for (; curr_cmd != list_end(&curr_pipe->commands); curr_cmd = list_next(curr_cmd)) {        
+
+            default: 
+                struct job * newjob = add_job(curr_pipe);
+                for (; curr_cmd != list_end(&curr_pipe->commands); curr_cmd = list_next(curr_cmd)) { 
+                    
+                }
+                if (curr_pipe->bg_job) {
+                    newjob->status = BACKGROUND;
+                } else {
+                    newjob->status = FOREGROUND;
                 }
                 break;
         }    

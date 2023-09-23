@@ -411,10 +411,16 @@ handle_child_status(pid_t pid, int status)
             jobs->status = STOPPED; // set stuatus
             int signal = WSTOPSIG(status); // get signal
             if(jobs->status == FOREGROUND){
+                termstate_save(&jobs -> saved_tty_state);
                 print_job(jobs);
             }
             else{
+                if(signal == SIGTTOU || signal == SIGTTIN){
+                    jobs -> status = NEEDSTERMINAL;
+                }
+                else{
                 print_job(jobs);
+                }
             }
         }
         termstate_give_terminal_back_to_shell();// return the terminal to the shell once finished

@@ -102,9 +102,6 @@ static void stop(char *jid);
 /*     Declarations for our personal functions will go here     */
 //////////////////////////////////////////////////////////////////
 
-// Stopped job variables
-// static int num_of_stp_job = 0; // the total number of stopped jobs 
-// static int stpped_jobs[MAXJOBS]; //an array to store all the stopped jobs
 
 /* Return job corresponding to jid */
 static struct job * 
@@ -135,47 +132,6 @@ add_job(struct ast_pipeline *pipe)
     abort();
     return NULL;
 }
-
-// /* Add a stopped job
-// * This should be called to add a job to the array once it has been stopped
-// * that way we can keep track of what jobs have been stopped
-// */
-// static void
-// add_to_stpped_arr(struct job *job){
-//     int job_id = job->jid
-//     stpped_jobs[num_of_stp_job] = job_id;
-//     num_of_stp_job +=1;
-// }
-// /* Removes a job from the stopped job array */
-// static void
-// rem_from_stpped_arr(struct job *job){
-//     int job_id = job->jid
-//     int i =0;
-//     bool stopped_job = false;
-
-//     while(i < num_of_stp_job){
-        
-//         if( job_id == stpped_jobs[i]){
-//             stopped_job = true;
-//         }
-
-//         if(stopped_job == true){
-//             // we have to remove the job from the array then, if I remember my cs2505 correctly we have to shift the array over
-//             if( i < num_of_stp_job - 1){
-//                 stpped_jobs[i] = stpped_jobs[i+1];
-
-//             }
-//             else if( i == num_of_stp_job - 1){
-//                 stpped_jobs[i] = 0;
-//             }
-//         }
-//     }
-//     // once it finished the while loop if they found a matching job and removed it decrement the number of stopped jobs
-//     if(stopped_job == true){
-//         num_of_stp_job -= 1;
-//     }
-// }
-
 
 /* Delete a job.
  * This should be called only when all processes that were
@@ -312,8 +268,6 @@ wait_for_job(struct job *job)
             utils_fatal_error("waitpid failed, see code for explanation");
     }
 }
-
-
 
 static void
 handle_child_status(pid_t pid, int status)
@@ -545,15 +499,19 @@ builtin_check(char *cmd_name) {
  */
 static void 
 cmd_line_handler(struct ast_command_line *cline) {
-    struct list_elem *curr_pipe;
+
     /* (1) Loop through all the struct ast_pipelines */
-    for (curr_pipe = list_begin(&(cline->pipes)); curr_pipe != list_end(&(cline->pipes)); curr_pipe = list_next(curr_pipe)) {
+    for (struct list_elem * e = list_begin(&cline->pipes); 
+        e != list_end(&cline->pipes); 
+        e = list_next(e)) {
+        
         /* (2) Get the first struct ast_command from each pipeline */
-        struct ast_pipeline *pipeline = list_entry(curr_pipe, struct ast_pipeline, elem);
-        struct list_elem *curr_cmd = list_begin(&pipeline->commands);
+        struct ast_pipeline *curr_pipe = list_entry(e, struct ast_pipeline, elem);
+        struct list_elem *curr_cmd = list_begin(&curr_pipe->commands);
         struct ast_command * first_command = list_entry(curr_cmd, struct ast_command, elem);
         /* (2) and determine if the command is a job or a built-in. */
         int parsed = builtin_check(first_command-> argv[0]);
+        
         switch (parsed) {
             /* (3) If builtin_check returns a valid int, call the corresponding function */
             struct job *newjob;
@@ -576,7 +534,7 @@ cmd_line_handler(struct ast_command_line *cline) {
                 break;
             /* Else, posix_spawn the job */
             default: /* argv[0] is not a built-in, -1 returns */
-                for (; curr_cmd != list_end(&pipeline->commands); curr_cmd = list_next(curr_cmd)) {        
+                for (; curr_cmd != list_end(&curr_pipe->commands); curr_cmd = list_next(curr_cmd)) {        
                 }
                 break;
         }    
@@ -618,7 +576,6 @@ foreground(char *jid) {
     return;
 }
 
-
 static void
 background(char *jid) {
     if (jid == NULL) {
@@ -646,7 +603,6 @@ background(char *jid) {
     return;
 }
 
-
 static void
 jobs(void) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
@@ -654,7 +610,6 @@ jobs(void) {
         print_job(to_print);
     }
 }
-
 
 static void
 kill(char *jid) {
@@ -679,7 +634,6 @@ kill(char *jid) {
     }
     return;
 }
-
 
 static void
 stop(char *jid) {

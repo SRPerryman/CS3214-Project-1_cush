@@ -95,7 +95,7 @@ static int builtin_check(char *cmd_name);
 static void foreground(char *jid);
 static void background(char *jid);
 static void jobs(void);
-static void kill(char *jid);
+static void kill_builtin(char *jid);
 static void stop(char *jid);
 
 //////////////////////////////////////////////////////////////////
@@ -349,7 +349,7 @@ handle_child_status(pid_t pid, int status)
                 utils_error("Process termination\n");
             }
             else{ // print statement for any other signals that we missed
-                printf(WTERMSIG(status));
+                // printf(WTERMSIG(status));
             }
             jobs->num_processes_alive -= 1;
         }
@@ -511,10 +511,9 @@ cmd_line_handler(struct ast_command_line *cline) {
         struct ast_command * first_command = list_entry(curr_cmd, struct ast_command, elem);
         /* (2) and determine if the command is a job or a built-in. */
         int parsed = builtin_check(first_command-> argv[0]);
-        
+
         switch (parsed) {
             /* (3) If builtin_check returns a valid int, call the corresponding function */
-            struct job *newjob;
             case 0: /* argv[0] = "exit" */
                 exit(0);
             case 1: /* argv[0] = "fg" */
@@ -527,10 +526,10 @@ cmd_line_handler(struct ast_command_line *cline) {
                 jobs();
                 break;
             case 4: /* argv[0] = "kill" */
-                kill(first_command->argv[1]);
+                kill_builtin(first_command->argv[1]);
                 break;
             case 5: /* argv[0] = "stop" */
-                kill(first_command->argv[1]);
+                stop(first_command->argv[1]);
                 break;
             /* Else, posix_spawn the job */
             default: /* argv[0] is not a built-in, -1 returns */
@@ -612,7 +611,7 @@ jobs(void) {
 }
 
 static void
-kill(char *jid) {
+kill_builtin(char *jid) {
     if (jid == NULL) {
         printf("kill: job id missing\n");
         return;

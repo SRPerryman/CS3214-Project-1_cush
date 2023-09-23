@@ -509,41 +509,47 @@ cmd_line_handler(struct ast_command_line *cline) {
         
         /* (2) Get the first struct ast_command from each pipeline */
         struct ast_pipeline *curr_pipe = list_entry(e, struct ast_pipeline, elem);
-        struct list_elem *curr_cmd = list_begin(&curr_pipe->commands);
-        struct ast_command * first_command = list_entry(curr_cmd, struct ast_command, elem);
+        struct list_elem * f = list_begin(&curr_pipe->commands);
+        struct ast_command * curr_cmd = list_entry(f, struct ast_command, elem);
 
         /* (2) and determine if the command is a job or a built-in. */
-        int parsed = builtin_check(first_command-> argv[0]);
+        int parsed = builtin_check(curr_cmd->argv[0]);
 
         switch (parsed) {
-
             case 0:
                 exit(0);
-
             case 1:
-                foreground(first_command->argv[1]);
+                foreground(curr_cmd->argv[1]);
                 break;
-
             case 2: 
-                background(first_command->argv[1]);
+                background(curr_cmd->argv[1]);
                 break;
-
             case 3:
                 jobs();
                 break;
-
             case 4: 
-                kill_builtin(first_command->argv[1]);
+                kill_builtin(curr_cmd->argv[1]);
                 break;
-
             case 5:
-                stop(first_command->argv[1]);
+                stop(curr_cmd->argv[1]);
                 break;
 
             default: 
                 struct job * newjob = add_job(curr_pipe);
-                for (; curr_cmd != list_end(&curr_pipe->commands); curr_cmd = list_next(curr_cmd)) { 
-                    
+                int pid_index = 0;
+                for (; f != list_end(&curr_pipe->commands); f = list_next(f)) {
+                    curr_cmd = list_entry(f, struct ast_command, elem);
+                    pid_t process_id;
+                    posix_spawn_file_actions_t file_attr;
+                    posix_spawnattr_t spawn_attr;
+
+                    posix_spawn_file_actions_init(&file_attr);
+                    posix_spawnattr_init(&spawn_attr);
+
+                    posix_spawnp(&process_id, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv + 1, environ);
+
+                    newjob->processes[pid_index] = process_id;
+                    pid_index++;
                 }
                 if (curr_pipe->bg_job) {
                     newjob->status = BACKGROUND;

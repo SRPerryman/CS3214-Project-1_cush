@@ -410,16 +410,21 @@ handle_child_status(pid_t pid, int status)
            // NOTE THIS STILL NEEDS WORK I BELEIVE.
             jobs->status = STOPPED; // set stuatus
             int signal = WSTOPSIG(status); // get signal
+
+            // Check if the job was in the foreground when it stopped
             if(jobs->status == FOREGROUND){
+                // If so save the terminal state then print the job to the terminal
                 termstate_save(&jobs -> saved_tty_state);
                 print_job(jobs);
             }
-            else{
+            else{ // If it was in the background check to see if the signal variable was any of these
                 if(signal == SIGTTOU || signal == SIGTTIN){
+                    // If so set the status of jobs to NEEDSTERMINAL
                     jobs -> status = NEEDSTERMINAL;
                 }
                 else{
-                print_job(jobs);
+                    // Else just print the job
+                    print_job(jobs);
                 }
             }
         }

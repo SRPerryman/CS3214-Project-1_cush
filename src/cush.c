@@ -91,7 +91,7 @@ static struct job * jid2job[MAXJOBS];
 //////////////////////////////////////////////////////////////////
 
 static void cmd_line_handler(struct ast_command_line *cline);
-static int builtin_check(char *cmd_name);
+static int builtin_check(struct ast_command * command);
 static void foreground(char *jid);
 static void background(char *jid);
 static void jobs(void);
@@ -297,10 +297,10 @@ handle_child_status(pid_t pid, int status)
         jobs = NULL;
     }
 
-    if (jobs == NULL) { // If no job exists with that pid
-        utils_fatal_error("No current jobs match this pid");
-    }
-    else{ // There exists a job with the pid
+    // if (jobs == NULL) { // If no job exists with that pid
+    //     utils_fatal_error("No current jobs match this pid");
+    // }
+    // else{ // There exists a job with the pid
 
         //here is where we would check the noted WIF* errors
         /* NOTED WIF* errors website:
@@ -385,7 +385,7 @@ handle_child_status(pid_t pid, int status)
             }
         }
         termstate_give_terminal_back_to_shell();// return the terminal to the shell once finished
-    }
+    // }
 }
 
 int
@@ -477,21 +477,28 @@ main(int ac, char *av[])
  * an int signifying what command was sent in.
  */
 static int
-builtin_check(char *cmd_name) {
-    if (strcmp(cmd_name, "fg") == 0) {
-        return 1;
-    } else if (strcmp(cmd_name, "bg") == 0) {
-        return 2;
-    } else if (strcmp(cmd_name, "jobs") == 0) {
-        return 3;
-    } else if (strcmp(cmd_name, "kill") == 0) {
-        return 4;
-    } else if (strcmp(cmd_name, "stop") == 0) {
-        return 5;
-    } else if (strcmp(cmd_name, "exit") == 0) {
+builtin_check(struct ast_command * command) {
+    char ** args = command->argv;
+    if (strcmp(args[0], "exit") == 0) {
+        exit(0);
+    }
+    else if (strcmp(args[0], "fg") == 0) {
+        foreground(args[1]);
+        return 0;
+    } else if (strcmp(args[0], "bg") == 0) {
+        background(args[1]);
+        return 0;
+    } else if (strcmp(args[0], "jobs") == 0) {
+        jobs();
+        return 0;
+    } else if (strcmp(args[0], "kill") == 0) {
+        kill_builtin(args[1]);
+        return 0;
+    } else if (strcmp(args[0], "stop") == 0) {
+        stop(args[1]);
         return 0;
     } else {
-        printf("%s: No such file or directory\n", cmd_name);
+        printf("%s: No such file or directory\n", args[0]);
         return -1;
     }
 }
@@ -513,51 +520,30 @@ cmd_line_handler(struct ast_command_line *cline) {
         struct ast_command * curr_cmd = list_entry(f, struct ast_command, elem);
 
         /* (2) and determine if the command is a job or a built-in. */
-        int parsed = builtin_check(curr_cmd->argv[0]);
+        if (builtin_check(curr_cmd) != 0) {
+            struct job * newjob = add_job(curr_pipe);
+            int pid_index = 0;
+            for (; f != list_end(&curr_pipe->commands); f = list_next(f)) {
+                curr_cmd = list_entry(f, struct ast_command, elem);
+                pid_t process_id;
+                posix_spawn_file_actions_t file_attr;
+                posix_spawnattr_t spawn_attr;
 
-        switch (parsed) {
-            case 0:
-                exit(0);
-            case 1:
-                foreground(curr_cmd->argv[1]);
-                break;
-            case 2: 
-                background(curr_cmd->argv[1]);
-                break;
-            case 3:
-                jobs();
-                break;
-            case 4: 
-                kill_builtin(curr_cmd->argv[1]);
-                break;
-            case 5:
-                stop(curr_cmd->argv[1]);
-                break;
+                posix_spawn_file_actions_init(&file_attr);
+                posix_spawnattr_init(&spawn_attr);
 
-            default: 
-                struct job * newjob = add_job(curr_pipe);
-                int pid_index = 0;
-                for (; f != list_end(&curr_pipe->commands); f = list_next(f)) {
-                    curr_cmd = list_entry(f, struct ast_command, elem);
-                    pid_t process_id;
-                    posix_spawn_file_actions_t file_attr;
-                    posix_spawnattr_t spawn_attr;
+                posix_spawnp(&process_id, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv, environ);
 
-                    posix_spawn_file_actions_init(&file_attr);
-                    posix_spawnattr_init(&spawn_attr);
-
-                    posix_spawnp(&process_id, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv + 1, environ);
-
-                    newjob->processes[pid_index] = process_id;
-                    pid_index++;
-                }
-                if (curr_pipe->bg_job) {
-                    newjob->status = BACKGROUND;
-                } else {
-                    newjob->status = FOREGROUND;
-                }
-                break;
-        }    
+                newjob->processes[pid_index] = process_id;
+                pid_index++;
+            }
+            if (curr_pipe->bg_job) {
+                newjob->status = BACKGROUND;
+            } else {
+                newjob->status = FOREGROUND;
+            }
+            break;
+        }  
     }
 }
 
@@ -658,19 +644,19 @@ kill_builtin(char *jid) {
 static void
 stop(char *jid) {
     if (jid == NULL) {
-        printf("kill: job id missing\n");
+        printf("stop: job id missing\n");
         return;
     }
     if (strcmp(jid, "0") == 0) {
-        printf("kill %s: No such job\n", jid);
+        printf("stop %s: No such job\n", jid);
         return;
     }
     int job_id = atoi(jid);
     if (job_id == 0) {
-        printf("kill: usage kill <job>\n");
+        printf("stop: usage stop <job>\n");
         return;
     } else if (job_id < 0 || jid2job[job_id] == NULL) {
-        printf("kill %d: No such job\n", job_id);
+        printf("stop %d: No such job\n", job_id);
         return;
     } else {
         /* If provided a valid jobid, set the job's status to STOPPED

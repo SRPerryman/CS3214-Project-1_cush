@@ -473,8 +473,9 @@ main(int ac, char *av[])
     return 0;
 }
 
-/* This function checks for all built-ins and returns
- * an int signifying what command was sent in.
+/* This function checks for all built-ins and calls it
+ * if the built-in command was found. Otherwise, return 
+ * nonzero to cmd_line_handler to start job creation.
  */
 static int
 builtin_check(struct ast_command * command) {
@@ -498,10 +499,11 @@ builtin_check(struct ast_command * command) {
         stop(args[1]);
         return 0;
     } else {
-        printf("%s: No such file or directory\n", args[0]);
+        // printf("%s: No such file or directory\n", args[0]);
         return -1;
     }
 }
+
 
 /* This function will handle the process of calling all other functions,
  * including if all the pipelines are jobs or built-ins.
@@ -547,6 +549,7 @@ cmd_line_handler(struct ast_command_line *cline) {
     }
 }
 
+
 /* This is the self-implementation of the fg built-in, called
  * either when bringing a job to the foreground, or simply when
  * starting a job that needs to run in the background.
@@ -582,6 +585,7 @@ foreground(char *jid) {
     return;
 }
 
+
 static void
 background(char *jid) {
     if (jid == NULL) {
@@ -609,6 +613,7 @@ background(char *jid) {
     return;
 }
 
+
 static void
 jobs(void) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
@@ -616,6 +621,7 @@ jobs(void) {
         print_job(to_print);
     }
 }
+
 
 static void
 kill_builtin(char *jid) {

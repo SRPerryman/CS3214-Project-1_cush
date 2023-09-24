@@ -61,6 +61,7 @@ enum job_status {
     STOPPED,        /* job is stopped via SIGSTOP */
     NEEDSTERMINAL,  /* job is stopped because it was a background job
                        and requires exclusive terminal access */
+    TERMINATED,     /* job was abruptly stopped by WIFSIGNALED */
     FINISHED        /* job is finished in the background */
 };
 
@@ -72,8 +73,14 @@ struct job {
     int  num_processes_alive;   /* The number of processes that we know to be alive */
     struct termios saved_tty_state;  /* The state of the terminal when this job was 
                                         stopped after having been in foreground */
-    pid_t * processes;
+    struct list pids;       /* List of pids in the job/pipeline */
+    pid_t pgid;             /* The pgid of this job */
     /* Add additional fields here if needed. */
+};
+
+struct pid_elem {
+    struct list_elem elem;
+    pid_t pid;
 };
 
 /* Utility functions for job list management.
@@ -90,6 +97,7 @@ static struct job * jid2job[MAXJOBS];
 /*     Declarations for our personal functions will go here     */
 //////////////////////////////////////////////////////////////////
 
+static struct job * pid_to_job(pid_t pid);
 static void cmd_line_handler(struct ast_command_line *cline);
 static int builtin_check(struct ast_command * command);
 static void foreground(char *jid);
@@ -120,7 +128,7 @@ add_job(struct ast_pipeline *pipe)
     struct job * job = malloc(sizeof *job);
     job->pipe = pipe;
     job->num_processes_alive = 0;
-    job->processes = calloc(list_size(&pipe->commands), sizeof(pid_t));
+    list_init(&job->pids);
     list_push_back(&job_list, &job->elem);
     for (int i = 1; i < MAXJOBS; i++) {
         if (jid2job[i] == NULL) {
@@ -146,7 +154,6 @@ delete_job(struct job *job)
     jid2job[jid]->jid = -1;
     jid2job[jid] = NULL;
     ast_pipeline_free(job->pipe);
-    free(job->processes);
     free(job);
 }
 
@@ -285,107 +292,93 @@ handle_child_status(pid_t pid, int status)
      *         num_processes_alive if appropriate.
      *         If a process was stopped, save the terminal state.
      */
-    struct list_elem *jb; // Job List variable
-    struct job* jobs = NULL; // Job variable
 
-    // We have to loop through the job list to find the job witht eh correct pid
-    for( jb = list_begin(&job_list); jb != list_end(&job_list); jb = list_next(jb)){
-        jobs = list_entry(jb, struct job, elem);
-        if(jobs->jid == pid){
-            break;
-        }
-        jobs = NULL;
+    /* Step 1. Get job from pid */
+    struct job * job = pid_to_job(pid);
+
+    //here is where we would check the noted WIF* errors
+    /* NOTED WIF* errors website:
+            https://www.gnu.org/software/libc/manual/html_node/Process-Completion-Status.html
+            we need the WIFSIGNALED as is noted in specs
+                - Look into the signal messeges that can be passed
+                - signal numbers can be found at: (may be helpful)
+                    https://faculty.cs.niu.edu/~hutchins/csci480/signals.htm#:~:text=SIGINT%20is%20a%20signal%20generated,the%20alarm%20function%20goes%20off.
+            we need WIFSTOPPED for the stopped jobs
+    */
+
+    // based on the specs and lecture we know that a job can be:
+    // - done and finished (WIFEXITED)
+    // - terminated for some error/signal or (WIFSIGNALED)
+    // - stopped by the user (WIFSTOPPED)
+
+
+    if(WIFEXITED(status)){ // if the program exited then the number of processes alive drops by one and nothing else cause it was successful
+        job->num_processes_alive -= 1;
     }
+    else if(WIFSIGNALED(status)){
+        // Here we need to take into consideration if a signal killed the child process and give the error message accordingly
+        /* Most Popular signals
+            - 2, interupt from keyboard (ie Ctrl + C)
+            - 6, aborted process
+            - 8, floating point exception
+            - 9, forced-termination signal
+            - 11, Segfault
+            - 15, process termination
 
-    // if (jobs == NULL) { // If no job exists with that pid
-    //     utils_fatal_error("No current jobs match this pid");
-    // }
-    // else{ // There exists a job with the pid
-
-        //here is where we would check the noted WIF* errors
-        /* NOTED WIF* errors website:
-                https://www.gnu.org/software/libc/manual/html_node/Process-Completion-Status.html
-                we need the WIFSIGNALED as is noted in specs
-                    - Look into the signal messeges that can be passed
-                    - signal numbers can be found at: (may be helpful)
-                        https://faculty.cs.niu.edu/~hutchins/csci480/signals.htm#:~:text=SIGINT%20is%20a%20signal%20generated,the%20alarm%20function%20goes%20off.
-                we need WIFSTOPPED for the stopped jobs
         */
-
-       //based on the specs and lecture we know that a job can be:
-       //                                    done and finished (WIFEXITED)
-       //                                    terminated for some error/signal or (WIFSIGNALED)
-       //                                    stopped by the user (WIFSTOPPED)
-
-
-        if(WIFEXITED(status)){ // if the program exited then the number of processes alive drops by one and nothing else cause it was successful
-            jobs->num_processes_alive -= 1;
+        if(WTERMSIG(status) == 2){ // interupt from keyboard (ie Ctrl + C)
+            utils_error("process interupted by user\n");
         }
-        else if(WIFSIGNALED(status)){
-            // Here we need to take into consideration if a signal killed the child process and give the error message accordingly
-            /* Most Popular signals
-                - 2, interupt from keyboard (ie Ctrl + C)
-                - 6, aborted process
-                - 8, floating point exception
-                - 9, forced-termination signal
-                - 11, Segfault
-                - 15, process termination
-
-            */
-            if(WTERMSIG(status) == 2){ // interupt from keyboard (ie Ctrl + C)
-                utils_error("process interupted by user\n");
-            }
-            else if(WTERMSIG(status) == 6){ // process was aborted
-                utils_error("process aborted\n");
-            }
-            else if(WTERMSIG(status) == 8){ // encountered floating point exception
-                utils_error("floating point exception\n");
-            }
-            else if(WTERMSIG(status) == 9){ // process was forcfully terminated
-                utils_error("Forced-process termination\n");
-            }
-            else if(WTERMSIG(status) == 11){ // encountered seg fault
-                utils_error("Seg Fault\n");
-            }
-            else if(WTERMSIG(status) == 15){ // got the termination signal
-                utils_error("Process termination\n");
-            }
-            else{ // print statement for any other signals that we missed
-                // printf(WTERMSIG(status));
-            }
-            jobs->num_processes_alive -= 1;
+        else if(WTERMSIG(status) == 6){ // process was aborted
+            utils_error("process aborted\n");
         }
-        else if(WIFSTOPPED(status)){
-            /* This is where it would fall if the job was stopped
-                we need to:
-                    1. set the status
-                    2. get the signal that stopped it
-                    3. was the job stopped in the fore or background
+        else if(WTERMSIG(status) == 8){ // encountered floating point exception
+            utils_error("floating point exception\n");
+        }
+        else if(WTERMSIG(status) == 9){ // process was forcfully terminated
+            utils_error("Forced-process termination\n");
+        }
+        else if(WTERMSIG(status) == 11){ // encountered seg fault
+            utils_error("Seg Fault\n");
+        }
+        else if(WTERMSIG(status) == 15){ // got the termination signal
+            utils_error("Process termination\n");
+        }
+        else{ // print statement for any other signals that we missed
+            // printf(WTERMSIG(status));
+        }
+        job->num_processes_alive -= 1;
+    }
+    else if(WIFSTOPPED(status)){
+        /* This is where it would fall if the job was stopped
+            we need to:
+                1. set the status
+                2. get the signal that stopped it
+                3. was the job stopped in the fore or background
 
-            */
-           // NOTE THIS STILL NEEDS WORK I BELEIVE.
-            jobs->status = STOPPED; // set stuatus
-            int signal = WSTOPSIG(status); // get signal
+        */
+        // NOTE THIS STILL NEEDS WORK I BELEIVE.
+        job->status = STOPPED; // set stuatus
+        int signal = WSTOPSIG(status); // get signal
 
-            // Check if the job was in the foreground when it stopped
-            if(jobs->status == FOREGROUND){
-                // If so save the terminal state then print the job to the terminal
-                termstate_save(&jobs -> saved_tty_state);
-                print_job(jobs);
+        // Check if the job was in the foreground when it stopped
+        if(job->status == FOREGROUND){
+            // If so save the terminal state then print the job to the terminal
+            termstate_save(&job -> saved_tty_state);
+            print_job(job);
+        }
+        else{ // If it was in the background check to see if the signal variable was any of these
+            if(signal == SIGTTOU || signal == SIGTTIN){
+                // If so set the status of jobs to NEEDSTERMINAL
+                job -> status = NEEDSTERMINAL;
             }
-            else{ // If it was in the background check to see if the signal variable was any of these
-                if(signal == SIGTTOU || signal == SIGTTIN){
-                    // If so set the status of jobs to NEEDSTERMINAL
-                    jobs -> status = NEEDSTERMINAL;
-                }
-                else{
-                    // Else just print the job
-                    print_job(jobs);
-                }
+            else{
+                // Else just print the job
+                print_job(job);
             }
         }
-        termstate_give_terminal_back_to_shell();// return the terminal to the shell once finished
-    // }
+    }
+    termstate_give_terminal_back_to_shell();// return the terminal to the shell once finished
 }
 
 int
@@ -455,7 +448,11 @@ main(int ac, char *av[])
          *          ast_pipeline.
          * See numbering inside cmd_line_handler to see process.
          */
+        signal_block(SIGCHLD);
+
         cmd_line_handler(cline);
+
+        signal_unblock(SIGCHLD);
 
         ast_command_line_print(cline);      /* Output a representation of
                                                the entered command line */
@@ -473,6 +470,23 @@ main(int ac, char *av[])
     return 0;
 }
 
+
+static struct job *
+pid_to_job(pid_t pid) {
+    struct job * pid_job = NULL;
+    for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
+        pid_job = list_entry(e, struct job, elem);
+        for (struct list_elem * f = list_begin(&pid_job->pids); f != list_end(&pid_job->pids); f = list_next(f)) {
+            struct pid_elem * pid_holder = list_entry(f, struct pid_elem, elem);
+            if (pid_holder->pid == pid) {
+                return pid_job;
+            }
+        }
+    }
+    return pid_job;
+}
+
+
 /* This function checks for all built-ins and calls it
  * if the built-in command was found. Otherwise, return 
  * nonzero to cmd_line_handler to start job creation.
@@ -482,8 +496,7 @@ builtin_check(struct ast_command * command) {
     char ** args = command->argv;
     if (strcmp(args[0], "exit") == 0) {
         exit(0);
-    }
-    else if (strcmp(args[0], "fg") == 0) {
+    } else if (strcmp(args[0], "fg") == 0) {
         foreground(args[1]);
         return 0;
     } else if (strcmp(args[0], "bg") == 0) {
@@ -523,28 +536,57 @@ cmd_line_handler(struct ast_command_line *cline) {
 
         /* (2) and determine if the command is a job or a built-in. */
         if (builtin_check(curr_cmd) != 0) {
-            struct job * newjob = add_job(curr_pipe);
-            int pid_index = 0;
+            signal_block(SIGCHLD);
+            struct job * new_job = add_job(curr_pipe);
+            pid_t pgrp_id = 0;
             for (; f != list_end(&curr_pipe->commands); f = list_next(f)) {
                 curr_cmd = list_entry(f, struct ast_command, elem);
-                pid_t process_id;
+
+                struct pid_elem * new_pid = calloc(1, sizeof(struct pid_elem));
+                extern char ** environ;
                 posix_spawn_file_actions_t file_attr;
                 posix_spawnattr_t spawn_attr;
 
-                posix_spawn_file_actions_init(&file_attr);
                 posix_spawnattr_init(&spawn_attr);
+                posix_spawn_file_actions_init(&file_attr);
 
-                posix_spawnp(&process_id, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv, environ);
-
-                newjob->processes[pid_index] = process_id;
-                pid_index++;
+                /* Sets flags */
+                if (pgrp_id == 0) { // First process
+                    if (curr_pipe->bg_job) {
+                        posix_spawnattr_setpgroup(&spawn_attr, 0);
+                        posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP);
+                    } else {
+                        posix_spawnattr_setpgroup(&spawn_attr, 0);
+                        posix_spawnattr_tcsetpgrp_np(&spawn_attr, termstate_get_tty_fd());
+                        posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_TCSETPGROUP);
+                    }
+                    pgrp_id = new_pid->pid;
+                    new_job->pgid = pgrp_id;
+                } else { // Second process and after
+                    if (curr_pipe->bg_job) {
+                        posix_spawnattr_setpgroup(&spawn_attr, new_job->pgid);
+                        posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP);
+                    } else {
+                        posix_spawnattr_setpgroup(&spawn_attr, new_job->pgid);
+                        posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP);
+                    }
+                }
+                
+                if (posix_spawnp(&new_pid->pid, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv, environ) != 0) {
+                    utils_error("%s: No such file or directory\n", curr_cmd->argv[0]);
+                }
+                list_push_back(&new_job->pids, &new_pid->elem);
+                new_job->num_processes_alive++;
             }
             if (curr_pipe->bg_job) {
-                newjob->status = BACKGROUND;
+                new_job->status = BACKGROUND;
             } else {
-                newjob->status = FOREGROUND;
+                new_job->status = FOREGROUND;
+                termstate_give_terminal_to(&new_job->saved_tty_state, new_job->pgid);
+                wait_for_job(new_job);
             }
-            break;
+            signal_unblock(SIGCHLD);
+            termstate_give_terminal_back_to_shell();
         }  
     }
 }
@@ -575,12 +617,18 @@ foreground(char *jid) {
         printf("fg %d: No such job\n", job_id);
         return;
     } else {
-        /* If child is stopped, send SIGCONT to pgrp.
-         * Then regardless, bring background job to
-         * foreground and give job terminal control.
-         * 
-         * Additionally, call wait_for_job() on the job.
-         */
+        struct job * job = get_job_from_jid(job_id);
+        if (job->status == TERMINATED) {
+
+        }
+        if (job->status == STOPPED) {
+            killpg(job->pgid, SIGCONT);
+            job->status = FOREGROUND;
+        }
+        termstate_give_terminal_to(&job->saved_tty_state, job->pgid);
+        print_cmdline(job->pipe);
+        wait_for_job(job);
+        termstate_give_terminal_back_to_shell();
     }
     return;
 }
@@ -619,6 +667,9 @@ jobs(void) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
         struct job * to_print = list_entry(e, struct job, elem);
         print_job(to_print);
+        if (to_print->num_processes_alive == 0) {
+            delete_job(to_print);
+        }
     }
 }
 
@@ -646,6 +697,7 @@ kill_builtin(char *jid) {
     }
     return;
 }
+
 
 static void
 stop(char *jid) {

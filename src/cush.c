@@ -73,12 +73,15 @@ struct job {
     int  num_processes_alive;   /* The number of processes that we know to be alive */
     struct termios saved_tty_state;  /* The state of the terminal when this job was 
                                         stopped after having been in foreground */
+    
+    
     struct list pids;       /* List of pids in the job/pipeline */
     pid_t pgid;             /* The pgid of this job */
+    int pid;
     /* Add additional fields here if needed. */
 };
 
-struct pid_elem {
+struct pids {
     struct list_elem elem;
     pid_t pid;
 };
@@ -363,8 +366,9 @@ handle_child_status(pid_t pid, int status)
 
         // Check if the job was in the foreground when it stopped
         if(job->status == FOREGROUND){
-            // If so save the terminal state then print the job to the terminal
-            termstate_save(&job -> saved_tty_state);
+            // If so save the terminal state then print the job to the termin
+            tcgetattr(STDIN_FILENO, &job -> saved_tty_state);
+            kill(job->pgid, SIGSTOP);
             print_job(job);
         }
         else{ // If it was in the background check to see if the signal variable was any of these
@@ -448,14 +452,26 @@ main(int ac, char *av[])
          *          ast_pipeline.
          * See numbering inside cmd_line_handler to see process.
          */
-        signal_block(SIGCHLD);
+        //signal_block(SIGCHLD);
 
         cmd_line_handler(cline);
 
-        signal_unblock(SIGCHLD);
+        
 
-        ast_command_line_print(cline);      /* Output a representation of
-                                               the entered command line */
+        // if(list_empty(&job_list) == false){
+        //     struct list_elem* l = list_begin(&job_list);
+        //     printf("Hello from the loop\n");
+        //     for(int i = 0; i< list_size(&job_list); i++){
+        //         struct job* j = list_entry(l, struct job, elem);
+        //         if(j->num_processes_alive == 0){
+        //             list_remove(&j->elem);
+        //             delete_job(j);
+        //         }
+        //         l = list_next(l);
+        //     }
+        // }
+
+        //signal_unblock(SIGCHLD);
 
         /* Free the command line.
          * This will free the ast_pipeline objects still contained
@@ -465,7 +481,7 @@ main(int ac, char *av[])
          * manage the lifetime of the associated ast_pipelines.
          * Otherwise, freeing here will cause use-after-free errors.
          */
-        ast_command_line_free(cline);
+         ast_command_line_free(cline);
     }
     return 0;
 }
@@ -477,7 +493,7 @@ pid_to_job(pid_t pid) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
         pid_job = list_entry(e, struct job, elem);
         for (struct list_elem * f = list_begin(&pid_job->pids); f != list_end(&pid_job->pids); f = list_next(f)) {
-            struct pid_elem * pid_holder = list_entry(f, struct pid_elem, elem);
+            struct pids * pid_holder = list_entry(f, struct pids, elem);
             if (pid_holder->pid == pid) {
                 return pid_job;
             }
@@ -533,16 +549,21 @@ cmd_line_handler(struct ast_command_line *cline) {
         struct ast_pipeline *curr_pipe = list_entry(e, struct ast_pipeline, elem);
         struct list_elem * f = list_begin(&curr_pipe->commands);
         struct ast_command * curr_cmd = list_entry(f, struct ast_command, elem);
-
+        
         /* (2) and determine if the command is a job or a built-in. */
-        if (builtin_check(curr_cmd) != 0) {
-            signal_block(SIGCHLD);
+        if(builtin_check(curr_cmd) == 0){
+            
+            //builtin_check(curr_cmd);
+            break;
+        }
+        else if (builtin_check(curr_cmd) != 0) {
+            
             struct job * new_job = add_job(curr_pipe);
             pid_t pgrp_id = 0;
             for (; f != list_end(&curr_pipe->commands); f = list_next(f)) {
                 curr_cmd = list_entry(f, struct ast_command, elem);
 
-                struct pid_elem * new_pid = calloc(1, sizeof(struct pid_elem));
+                struct pids* new_pid = calloc(1, sizeof(struct pids));
                 extern char ** environ;
                 posix_spawn_file_actions_t file_attr;
                 posix_spawnattr_t spawn_attr;
@@ -556,12 +577,12 @@ cmd_line_handler(struct ast_command_line *cline) {
                         posix_spawnattr_setpgroup(&spawn_attr, 0);
                         posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP);
                     } else {
+                        posix_spawnattr_setflags(&spawn_attr,  POSIX_SPAWN_TCSETPGROUP | POSIX_SPAWN_SETPGROUP);
                         posix_spawnattr_setpgroup(&spawn_attr, 0);
                         posix_spawnattr_tcsetpgrp_np(&spawn_attr, termstate_get_tty_fd());
-                        posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_TCSETPGROUP);
                     }
-                    pgrp_id = new_pid->pid;
-                    new_job->pgid = pgrp_id;
+                    //pgrp_id = new_pid->pid;
+                    //new_job->pgid = pgrp_id;
                 } else { // Second process and after
                     if (curr_pipe->bg_job) {
                         posix_spawnattr_setpgroup(&spawn_attr, new_job->pgid);
@@ -571,23 +592,48 @@ cmd_line_handler(struct ast_command_line *cline) {
                         posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP);
                     }
                 }
-                
-                if (posix_spawnp(&new_pid->pid, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv, environ) != 0) {
+                signal_block(SIGCHLD);
+                pid_t pid;
+                int val = posix_spawnp(&pid, curr_cmd->argv[0], &file_attr, &spawn_attr, curr_cmd->argv, environ);
+                if (val != 0) {
+                    
+                    
                     utils_error("%s: No such file or directory\n", curr_cmd->argv[0]);
+                    signal_unblock(SIGCHLD);
+                    termstate_give_terminal_back_to_shell();
+                    break;
+                    
+                }else{
+                    if (pgrp_id == 0) {
+                        pgrp_id = pid;
+                        new_job -> pgid = pid;
+                    }
+                    new_pid->pid = pid;
+
+
                 }
                 list_push_back(&new_job->pids, &new_pid->elem);
+                new_pid->pid = val;
                 new_job->num_processes_alive++;
+
+                if (curr_pipe->bg_job) {
+                    new_job->status = BACKGROUND;
+                    termstate_give_terminal_back_to_shell();
+                } else {
+                    new_job->status = FOREGROUND;
+                    termstate_sample();
+                    termstate_give_terminal_to(NULL, pid);
+                
+                    wait_for_job(new_job);
+                    termstate_give_terminal_back_to_shell();
+                } 
+                
             }
-            if (curr_pipe->bg_job) {
-                new_job->status = BACKGROUND;
-            } else {
-                new_job->status = FOREGROUND;
-                termstate_give_terminal_to(&new_job->saved_tty_state, new_job->pgid);
-                wait_for_job(new_job);
-            }
+            
+            
             signal_unblock(SIGCHLD);
-            termstate_give_terminal_back_to_shell();
-        }  
+        } 
+        
     }
 }
 
@@ -603,7 +649,7 @@ static void
 foreground(char *jid) {
     if (jid == NULL) {
         printf("fg: job id missing\n");
-        return;
+        //return;
     }
     if (strcmp(jid, "0") == 0) {
         printf("fg %s: No such job\n", jid);
@@ -613,24 +659,27 @@ foreground(char *jid) {
     if (job_id == 0) {
         printf("fg: usage fg <job>\n");
         return;
-    } else if (job_id < 0 || jid2job[job_id] == NULL) {
-        printf("fg %d: No such job\n", job_id);
-        return;
+    } else if (job_id < 0 || jid2job[job_id] == NULL) { 
+        printf("fg %d: No such job here\n", job_id);
+        
     } else {
         struct job * job = get_job_from_jid(job_id);
-        if (job->status == TERMINATED) {
-
-        }
+        // if (job->status == TERMINATED) {
+        signal_block(SIGCHLD);
+        // }
         if (job->status == STOPPED) {
             killpg(job->pgid, SIGCONT);
             job->status = FOREGROUND;
         }
-        termstate_give_terminal_to(&job->saved_tty_state, job->pgid);
+        tcsetattr(STDIN_FILENO, TCSANOW, &job->saved_tty_state);
+        tcsetpgrp(STDIN_FILENO, job->pgid);
         print_cmdline(job->pipe);
         wait_for_job(job);
+        signal_unblock(SIGCHLD);
         termstate_give_terminal_back_to_shell();
+        return;
     }
-    return;
+    
 }
 
 
@@ -664,12 +713,17 @@ background(char *jid) {
 
 static void
 jobs(void) {
-    for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
-        struct job * to_print = list_entry(e, struct job, elem);
-        print_job(to_print);
-        if (to_print->num_processes_alive == 0) {
-            delete_job(to_print);
+    if(!list_empty(&job_list)){
+        for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
+             struct job * to_print = list_entry(e, struct job, elem);
+             print_job(to_print);
+            // if (to_print->num_processes_alive == 0) {
+            //     delete_job(to_print);
+            // }
         }
+    }
+    else{
+        printf("Job List Empty.\n");
     }
 }
 
@@ -685,6 +739,7 @@ kill_builtin(char *jid) {
         return;
     }
     int job_id = atoi(jid);
+    struct job* j = get_job_from_jid(job_id);
     if (job_id == 0) {
         printf("kill: usage kill <job>\n");
         return;
@@ -694,6 +749,10 @@ kill_builtin(char *jid) {
     } else {
         /* If provided a valid jobid, set the job's status to TERMINATED
          */
+        int stat = killpg(j->pgid, SIGTERM);
+        if(stat >= 0){
+            list_remove(&j->elem);
+        }
     }
     return;
 }

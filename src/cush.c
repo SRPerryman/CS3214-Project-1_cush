@@ -341,55 +341,42 @@ handle_child_status(pid_t pid, int status)
     /* Step 1. Get job from pid */
     struct job * job = get_job_from_pid(pid);
 
-    // based on the specs and lecture we know that a job can be:
-    // - done and finished (WIFEXITED)
-    // - terminated for some error/signal or (WIFSIGNALED)
-    // - stopped by the user (WIFSTOPPED)
-
-    if (WIFEXITED(status)) { 
-        job->num_processes_alive -= 1;
-    }
-    else if (WIFSIGNALED(status)) {
-        job->num_processes_alive -= 1;
-        // if (WTERMSIG(status) == SIGINT) {  
-        //     printf("^C\n");
-        // } else {
-        //     printf("%s", strsignal(status));
-        // }
-        printf("%s", strsignal(status));
-    }
-
-    else if(WIFSTOPPED(status)){
-        /* This is where it would fall if the job was stopped
-            we need to:
-                1. set the status
-                2. get the signal that stopped it
-                3. was the job stopped in the fore or background
-
-        */
-        // NOTE THIS STILL NEEDS WORK I BELEIVE.
-        job->status = STOPPED; // set stuatus
-        int signal = WSTOPSIG(status); // get signal
-
-        // Check if the job was in the foreground when it stopped
-        if(job->status == FOREGROUND){
-            // If so save the terminal state then print the job to the termin
-            tcgetattr(STDIN_FILENO, &job -> saved_tty_state);
-            kill(job->pgid, SIGSTOP);
-            print_job(job);
+    if (WIFSTOPPED(status)) {
+        if (WSTOPSIG(status) == SIGTSTP) {
+            job->status = STOPPED;
+            termstate_save(&job->saved_tty_state);
+            job->tty_saved = true;
+            killpg(job->pgid, SIGSTOP);
+            print_job_plus(job);
+        } else if (WSTOPSIG(status) == SIGTTOU || WSTOPSIG(status) == SIGTTIN) {
+            job->status = NEEDSTERMINAL;
+            killpg(job->pgid, SIGSTOP);
         }
-        else{ // If it was in the background check to see if the signal variable was any of these
-            if(signal == SIGTTOU || signal == SIGTTIN){
-                // If so set the status of jobs to NEEDSTERMINAL
-                job -> status = NEEDSTERMINAL;
-            }
-            else{
-                // Else just print the job
-                print_job(job);
-            }
+    } else if (WIFEXITED(status)) {
+        /* From Colin: only sample if process exited with 0, the 
+           job was in the foreground, and all processes are complete. */
+        job->num_processes_alive--;
+        if (WEXITSTATUS(status) == 0 && job->status == FOREGROUND && job->num_processes_alive == 0) {
+            termstate_sample();
+        } else if (WEXITSTATUS(status) == 0 && job->status == BACKGROUND && job->num_processes_alive == 0) {
+            printf("[%d]\tDone\n", job->jid);
+        }
+    } else if (WIFSIGNALED(status)) {
+        job->num_processes_alive--;
+        if (WTERMSIG(status) == SIGINT) {
+            printf("^C\n");
+        } else if (WTERMSIG(status) == SIGFPE) { 
+            fprintf(stdout, "%s", strsignal(status));
+        } else if (WTERMSIG(status) == SIGSEGV){
+            fprintf(stdout, "%s", strsignal(status));
+        } else if (WTERMSIG(status) == SIGABRT) {
+            fprintf(stdout, "%s", strsignal(status));
+        } else if (WTERMSIG(status) == SIGKILL) {
+            fprintf(stdout, "%s", strsignal(status));
+        } else if (WTERMSIG(status) == SIGTERM) {
+            fprintf(stdout, "%s", strsignal(status));
         }
     }
-    termstate_give_terminal_back_to_shell();// return the terminal to the shell once finished
 }
 
 int
@@ -504,10 +491,8 @@ cmd_line_handler(struct ast_command_line *cline) {
                 /* (5) Sets the flags for determining how to spawn child processes */
                 if (pgrp_id == 0) { /* (5.1) If this is the first process of the chain: */
                     if (curr_pipe->bg_job) { /* (a) If the process has "&" attached and is to be run in the background */
-                        posix_spawnattr_setpgroup(&spawn_attr, pgrp_id);
                         posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETPGROUP);
                     } else { /* (b) Otherwise, this job needs to be run as a foreground job */
-                        posix_spawnattr_setpgroup(&spawn_attr, pgrp_id);
                         posix_spawnattr_tcsetpgrp_np(&spawn_attr, termstate_get_tty_fd());
                         posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_TCSETPGROUP | POSIX_SPAWN_SETPGROUP);
                     }
@@ -550,6 +535,9 @@ cmd_line_handler(struct ast_command_line *cline) {
                 clear_finished_jobs();
                 /* (10) Finally, give the terminal back to the shell once the foreground job is either finished or stopped. */
                 termstate_give_terminal_back_to_shell();
+            }
+            else {
+                printf("[%d] %d\n", new_job->jid, new_job->pgid);
             }
         }
     }
@@ -620,10 +608,16 @@ foreground(char *jid) {
         printf("fg %d: No such job here\n", job_id);  
     } else {
         struct job * curr_job = jid2job[job_id];
-        struct termios * tty_state = curr_job->tty_saved ? &curr_job->saved_tty_state : NULL;
-        termstate_give_terminal_to(tty_state, curr_job->pgid);
-        curr_job->status = FOREGROUND;
         print_cmdline(curr_job->pipe);
+        printf("\n");
+        if (curr_job->tty_saved) {
+            termstate_give_terminal_to(&curr_job->saved_tty_state, curr_job->pgid);
+        } else {
+            termstate_give_terminal_to(NULL, curr_job->pgid);
+            curr_job->tty_saved = true;
+        }
+        killpg(curr_job->pgid, SIGCONT);
+        curr_job->status = FOREGROUND;  
         wait_for_job(curr_job);
         termstate_sample();
         termstate_give_terminal_back_to_shell();
@@ -643,10 +637,8 @@ background(char *jid) {
     int job_id = atoi(jid);
     if (job_id == 0) {
         printf("bg: usage bg <job>\n");
-        return;
     } else if (job_id < 0 || jid2job[job_id] == NULL) {
         printf("bg %d: No such job\n", job_id);
-        return;
     } else {
         jid2job[job_id]->status = BACKGROUND;
         killpg(jid2job[job_id]->pgid, SIGCONT);

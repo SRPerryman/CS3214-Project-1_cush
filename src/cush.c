@@ -16,6 +16,7 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <readline/history.h>
 
 /* Since the handed out code contains a number of unused functions. */
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -25,15 +26,6 @@
 #include "shell-ast.h"
 #include "utils.h"
 #include "../posix_spawn/spawn.h"
-
-// WHAT WE NEED BASED ON THE VIDEO, SPECS, AND CODE WE HAVE
-/*
-    a way to stop jobs and keep track of them
-    a way to create the pipelines we need
-    a way to handle all the child errors in the handle_child_status
-
-    Test commit
-*/
 
 static void handle_child_status(pid_t pid, int status);
 
@@ -117,12 +109,16 @@ static void stop(char *jid);
 
 /* For pipes and I/O redirection (advanced) commands  (LOL NONE) */
 
-/* For additional built-ins */
+/* For cd */
 static void change_directory(char * path);
 /* "cd -" will print previous directory and switch to it, so
    we need a char array to save the last directory outside the
    function so that we don't lose it after the function call */
 static char prev_dir[256]; 
+
+/* For history */
+static char * hist_expansion(char * to_expand);
+static void history_builtin(void);
 
 //////////////////////////////////////////////////////////////////
 /*     Declarations for our personal functions will go here     */
@@ -440,11 +436,28 @@ main(int ac, char *av[])
         char * cmdline = readline(prompt);
         free (prompt);
 
+        /* Based on cush-gback, any command not specifically starting with ! is added to the history list as is. */
+        if (cmdline[0] != '!') {
+            add_history(cmdline);
+        }
+
         if (cmdline == NULL)  /* User typed EOF */
             break;
 
-        struct ast_command_line * cline = ast_parse_command_line(cmdline);
+        /* This will be used for determining whether we parse the expanded string or just cmdline */
+        char * hist_expanded = NULL;
+        if (cmdline[0] == '!') { /* Needs expansion. We only take care of this if nothing else precedes this */
+            /* Will return expanded string if okay, otherwise NULL */
+            hist_expanded = hist_expansion(cmdline); 
+        }
+
+        /* Parse as "normal", except parse the expanded string if one was returned. */
+        struct ast_command_line * cline = (hist_expanded == NULL) ? ast_parse_command_line(cmdline) : ast_parse_command_line(hist_expanded);
         free (cmdline);
+        if (hist_expanded != NULL) {
+            free(hist_expanded);
+        }
+
         if (cline == NULL)                  /* Error in command line */
             continue;
 
@@ -678,6 +691,9 @@ builtin_check(struct ast_command * command) {
     } else if (strcmp(args[0], "cd") == 0) {
         change_directory(args[1]);
         return true;
+    } else if (strcmp(args[0], "history") == 0) {
+        history_builtin();
+        return true;
     }
     return false;
 }
@@ -845,5 +861,25 @@ change_directory(char * path) {
         printf("%s\n", strerror(errno)); /* errno is from <errno.h> */
     } else { /* Otherwise, store curr_dir (from beginning of function) into prev_dir for "cd -" */
         snprintf(prev_dir, 256, "%s", curr_dir);
+    }
+}
+
+static char *
+hist_expansion(char * to_expand) {
+    char * expanded;
+    int result = history_expand(to_expand, &expanded);
+    if (result == 1) { /* If the command was properly expanded */
+        add_history(expanded);
+        return expanded;
+    } else if (result == -1 || result == 2) { /* If some error occurred or we don't plan on executing the expansion*/
+        printf("%s\n", expanded); /* Expanded will hold error message or expanded line, but we will not return it */
+    }
+    return NULL;
+}
+
+static void 
+history_builtin(void) {
+    for (int i = history_base; i < history_length + 1; i++) {
+        printf("%*d\t%s\n", 8, i, history_get(i)->line);
     }
 }

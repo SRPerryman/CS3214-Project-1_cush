@@ -1,2 +1,3 @@
 = Tests for Custom Features
-1 cd_test.py
+5 cd_test.py
+5 history_test.py

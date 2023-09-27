@@ -436,7 +436,15 @@ main(int ac, char *av[])
         char * cmdline = readline(prompt);
         free (prompt);
 
-        /* Based on cush-gback, any command not specifically starting with ! is added to the history list as is. */
+        /* Based on cush-gback, any command not specifically starting with ! is added to the history list as is, 
+           with the exception: if string is "!", then add just that to the history list, print the "No such file or directory"
+           message, and move on. */
+        if (strcmp(cmdline, "!") == 0) {
+            printf("!: No such file or directory\n");
+            add_history(cmdline);
+            free(cmdline);
+            continue;
+        }
         if (cmdline[0] != '!') {
             add_history(cmdline);
         }
@@ -453,7 +461,7 @@ main(int ac, char *av[])
 
         /* Parse as "normal", except parse the expanded string if one was returned. */
         struct ast_command_line * cline = (hist_expanded == NULL) ? ast_parse_command_line(cmdline) : ast_parse_command_line(hist_expanded);
-        free (cmdline);
+        free (cmdline); 
         if (hist_expanded != NULL) {
             free(hist_expanded);
         }
@@ -880,6 +888,6 @@ hist_expansion(char * to_expand) {
 static void 
 history_builtin(void) {
     for (int i = history_base; i < history_length + 1; i++) {
-        printf("%*d\t%s\n", 8, i, history_get(i)->line);
+        printf("%*d  %s\n", 6, i, history_get(i)->line);
     }
 }

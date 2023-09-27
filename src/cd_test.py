@@ -1,6 +1,6 @@
 #!/usr/bin/python
 #
-# Tests the self implemented change_directory() function.
+# Tests the self implemented cd function.
 
 import sys, atexit, pexpect, proc_check, signal, time, os
 from testutils import *

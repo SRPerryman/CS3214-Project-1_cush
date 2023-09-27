@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <assert.h>
 #include <fcntl.h>
+#include <errno.h>
 
 /* Since the handed out code contains a number of unused functions. */
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -107,13 +108,21 @@ static void cmd_line_handler(struct ast_command_line *cline);
 /* For built-in (basic) commands */
 static bool pipe_builtin_check(struct ast_pipeline * pipe);
 static bool builtin_check(struct ast_command * command);
-static void foreground(char *jid);
-static void background(char *jid);
+static void exit_builtin(void);
+static void foreground(char * jid);
+static void background(char * jid);
 static void jobs(void);
-static void kill_builtin(char *jid);
+static void kill_builtin(char * jid);
 static void stop(char *jid);
 
-/* For pipes and I/O redirection (advanced) commands */
+/* For pipes and I/O redirection (advanced) commands  (LOL NONE) */
+
+/* For additional built-ins */
+static void change_directory(char * path);
+/* "cd -" will print previous directory and switch to it, so
+   we need a char array to save the last directory outside the
+   function so that we don't lose it after the function call */
+static char prev_dir[256]; 
 
 //////////////////////////////////////////////////////////////////
 /*     Declarations for our personal functions will go here     */
@@ -149,6 +158,7 @@ add_job(struct ast_pipeline *pipe)
     struct job * job = malloc(sizeof *job);
     job->pipe = pipe;
     job->num_processes_alive = 0;
+    job->tty_saved = false;
     job->pids = calloc(list_size(&pipe->commands), sizeof(pid_t));
     job->num_pipes = list_size(&pipe->commands) - 1;
     if (job->num_pipes > 0) {
@@ -382,16 +392,8 @@ handle_child_status(pid_t pid, int status)
         job->num_processes_alive--;
         if (WTERMSIG(status) == SIGINT) {
             printf("^C\n");
-        } else if (WTERMSIG(status) == SIGFPE) { 
-            fprintf(stdout, "%s", strsignal(status));
-        } else if (WTERMSIG(status) == SIGSEGV){
-            fprintf(stdout, "%s", strsignal(status));
-        } else if (WTERMSIG(status) == SIGABRT) {
-            fprintf(stdout, "%s", strsignal(status));
-        } else if (WTERMSIG(status) == SIGKILL) {
-            fprintf(stdout, "%s", strsignal(status));
-        } else if (WTERMSIG(status) == SIGTERM) {
-            fprintf(stdout, "%s", strsignal(status));
+        } else {
+            printf("%s\n", strsignal(status));
         }
     }
 }
@@ -476,10 +478,11 @@ static void
 cmd_line_handler(struct ast_command_line *cline) {
 
     /* (1) Loop through all the struct ast_pipelines */
-    for (struct list_elem * e = list_begin(&cline->pipes); e != list_end(&cline->pipes); e = list_remove(e)) {
+    for (struct list_elem * e = list_begin(&cline->pipes); e != list_end(&cline->pipes); ) {
 
         /* (2) Get the first struct ast_command from each pipeline */
         struct ast_pipeline *curr_pipe = list_entry(e, struct ast_pipeline, elem);
+        e = list_remove(e);
 
         /* (3) Check if the pipe contains any built-ins (This will run all built-ins if found) */
         if (!pipe_builtin_check(curr_pipe)) {
@@ -597,6 +600,9 @@ cmd_line_handler(struct ast_command_line *cline) {
                     }
                     new_job->num_processes_alive++;
                 }
+
+                posix_spawnattr_destroy(&spawn_attr);
+                posix_spawn_file_actions_destroy(&file_attr);
             }
 
             /* (8) Close all pipe fds after spawning all processes */
@@ -633,6 +639,13 @@ pipe_builtin_check(struct ast_pipeline * pipe) {
         if (builtin_check(curr_cmd)) {
             builtin = true;
         }
+        if (strcmp(curr_cmd->argv[0], "exit") == 0) {
+            ast_pipeline_free(pipe);
+            exit(0);
+        }
+    }
+    if (builtin) {
+        ast_pipeline_free(pipe);
     }
     return builtin;
 }
@@ -645,7 +658,8 @@ static bool
 builtin_check(struct ast_command * command) {
     char ** args = command->argv;
     if (strcmp(args[0], "exit") == 0) {
-        exit(0);
+        exit_builtin();
+        return true;
     } else if (strcmp(args[0], "fg") == 0) {
         foreground(args[1]);
         return true;
@@ -661,9 +675,21 @@ builtin_check(struct ast_command * command) {
     } else if (strcmp(args[0], "stop") == 0) {
         stop(args[1]);
         return true;
-    } else {
-        return false;
+    } else if (strcmp(args[0], "cd") == 0) {
+        change_directory(args[1]);
+        return true;
     }
+    return false;
+}
+
+static void
+exit_builtin(void) {
+    for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); ) {
+        struct job * job = list_entry(e, struct job, elem);
+        e = list_remove(e);
+        delete_job(job);
+    }
+    exit(0);
 }
 
 /* This is the self-implementation of the fg built-in, called
@@ -674,7 +700,7 @@ builtin_check(struct ast_command * command) {
  * and call its pipeline 
  */
 static void 
-foreground(char *jid) {
+foreground(char * jid) {
     /* Error handling for fg: No arg, 0 (not a string), strings, and job DNE at arg */
     if (jid == NULL) {
         printf("fg: job id missing\n");
@@ -708,7 +734,7 @@ foreground(char *jid) {
 }
 
 static void
-background(char *jid) {
+background(char * jid) {
     /* Error handling for bg: No arg, 0 (not a string), strings, and job DNE at arg */
     if (jid == NULL) {
         printf("bg: job id missing\n");
@@ -742,7 +768,7 @@ jobs(void) {
 }
 
 static void
-kill_builtin(char *jid) {
+kill_builtin(char * jid) {
     /* Error handling for kill: No arg, 0 (not a string), strings, and job DNE at arg */
     if (jid == NULL) {
         printf("kill: job id missing\n");
@@ -788,3 +814,36 @@ stop(char *jid) {
     return;
 }
 
+static void
+change_directory(char * path) {
+    /* Temporarily creates room for the last path (pre-cd) 
+       Uses a buffer and a pointer to store the same thing */
+    char buffer_path[256];
+    char * curr_dir = getcwd(buffer_path, 256);
+    int err_code = 0;
+    /* and saves the current directory into the buffer.
+       Additionally, sets possible err_code to 0 (for no error) */
+
+    /* Check for arguments below */
+    if (path == NULL || strcmp(path, "~") == 0) { /* For switching to home */
+        err_code = chdir(getenv("HOME"));
+    } else if (strcmp(path, "-") == 0) { /* For switching to prev_dir */
+        if (prev_dir[0] == '\0') { /* If prev_dir never set, fail and return */
+            printf("cd: OLDPWD not set\n");
+            return;
+        }
+        err_code = chdir(prev_dir);
+        if (err_code == 0) {
+            printf("%s\n", prev_dir);
+        }
+    } else { /* For switching to given path */
+        err_code = chdir(path); /* Attempt to change to the path */
+    }
+
+    /* If changing directory failed: */
+    if (err_code) {
+        printf("%s\n", strerror(errno)); /* errno is from <errno.h> */
+    } else { /* Otherwise, store curr_dir (from beginning of function) into prev_dir for "cd -" */
+        snprintf(prev_dir, 256, "%s", curr_dir);
+    }
+}

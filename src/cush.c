@@ -3,6 +3,10 @@
  *
  * Developed by Godmar Back for CS 3214 Summer 2020 
  * Virginia Tech.  Augmented to use posix_spawn in Fall 2021.
+ * 
+ * Team Members:
+ * Kevin Chen
+ * Shayne Perryman
  */
 
 #define _GNU_SOURCE    1
@@ -133,6 +137,11 @@ get_job_from_jid(int jid)
     return NULL;
 }
 
+/* Takes a pid and returns a struct job pointer that contains the pid
+ * as part of its process group. In the off chance it doesn't
+ * find the pid (should be impossible within the scope of this
+ * project), return NULL.
+ */
 static struct job *
 get_job_from_pid(pid_t pid) {
     struct job * pid_job = NULL;
@@ -202,6 +211,10 @@ delete_job(struct job *job)
     free(job);
 }
 
+/* Clears all jobs that have no more processes alive.
+ * This should be called before and after parsing through
+ * each job (pipeline), in order to not conflict data structures.
+ */
 static void
 clear_finished_jobs(void) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); ) {
@@ -216,6 +229,7 @@ clear_finished_jobs(void) {
     }
 }
 
+/* Gets the corresponding output text based on the job's status. */
 static const char *
 get_status(enum job_status status)
 {
@@ -269,8 +283,7 @@ print_job_plus(struct job * job) {
     printf(")\n");
 }
 
-/*
- * Suggested SIGCHLD handler.
+/* Suggested SIGCHLD handler.
  *
  * Call waitpid() to learn about any child processes that
  * have exited or changed status (been stopped, needed the
@@ -346,6 +359,7 @@ wait_for_job(struct job *job)
     }
 }
 
+/* Given function for handling child status. */
 static void
 handle_child_status(pid_t pid, int status)
 {
@@ -394,6 +408,10 @@ handle_child_status(pid_t pid, int status)
     }
 }
 
+/* Handles the main loop for printing the prompt, saving the command line
+ * for the history built in, and sending the command line off to run 
+ * any built-ins or jobs if it was a valid command line.
+ */
 int
 main(int ac, char *av[])
 {
@@ -474,6 +492,10 @@ main(int ac, char *av[])
             continue;
         }
 
+        /* Block all signals, delete finished jobs, and start
+           parsing through the command line (will involve clearing
+           complete jobs between each pipe). Only after completing
+           should the signal be unblocked. */
         signal_block(SIGCHLD);
         clear_finished_jobs();
         cmd_line_handler(cline);
@@ -652,6 +674,9 @@ cmd_line_handler(struct ast_command_line *cline) {
     }
 }
 
+/* This function is an intermediate check for any built-ins
+   so that we can insert checks between having a built-in and actually
+   running the built-in command. This will be helpful for exit. */
 static bool 
 pipe_builtin_check(struct ast_pipeline * pipe) {
     bool builtin = false;
@@ -665,6 +690,8 @@ pipe_builtin_check(struct ast_pipeline * pipe) {
             exit(0);
         }
     }
+    /* If this pipe was a built-in, the jobs parser won't see the
+       pipe. Thus, free the pipe if a built-in was detected. */
     if (builtin) {
         ast_pipeline_free(pipe);
     }
@@ -672,8 +699,8 @@ pipe_builtin_check(struct ast_pipeline * pipe) {
 }
 
 /* This function checks for all built-ins and calls it
- * if the built-in command was found. Otherwise, return 
- * nonzero to cmd_line_handler to start job creation.
+ * if the built-in command was found. If it was run, return true
+ * to the intermediate checker (pipe_builtin_check).
  */
 static bool
 builtin_check(struct ast_command * command) {
@@ -706,6 +733,9 @@ builtin_check(struct ast_command * command) {
     return false;
 }
 
+/* The builtin function for "exit". Since exit completely
+ * leaves the program, clear all jobs from the job list first and exit.
+ */
 static void
 exit_builtin(void) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); ) {
@@ -716,12 +746,12 @@ exit_builtin(void) {
     exit(0);
 }
 
-/* This is the self-implementation of the fg built-in, called
- * either when bringing a job to the foreground, or simply when
- * starting a job that needs to run in the background.
- * 
- * Takes the jid, use jid2job on it to get the job structure,
- * and call its pipeline 
+/* The foreground built-in function implementation.
+ * If an improper argument is given, print the corresponding error
+ * message. Otherwise, print the output line as indicated by the
+ * normal shell and check if the job has ever had a saved_tty_state.
+ * After, set the status to FOREGROUND and give it the SIGCONT signal.
+ * Wait for the job and give the terminal back to the shell upon completion.
  */
 static void 
 foreground(char * jid) {
@@ -757,6 +787,11 @@ foreground(char * jid) {
     }
 }
 
+/* The background built-in function implementation.
+ * If an improper argument is given, print the corresponding error
+ * message. Otherwise, give the job in question the BACKGROUND status
+ * and give it the SIGCONT signal.
+ */
 static void
 background(char * jid) {
     /* Error handling for bg: No arg, 0 (not a string), strings, and job DNE at arg */
@@ -780,6 +815,9 @@ background(char * jid) {
     return;
 }
 
+/* The jobs built-in function implementation.
+ * Prints all jobs currently in the jobs list.
+ */
 static void
 jobs(void) {
     for (struct list_elem * e = list_begin(&job_list); e != list_end(&job_list); e = list_next(e)) {
@@ -791,6 +829,12 @@ jobs(void) {
     /* Will try calling clear_finished_jobs() after cmd_line_handler() function */
 }
 
+/* The kill built-in function implementation.
+ * If an improper argument is given, print the corresponding error
+ * message. Otherwise, sent the SIGKILL signal to the job.
+ * 
+ * This function DOES NOT delete the job!
+ */
 static void
 kill_builtin(char * jid) {
     /* Error handling for kill: No arg, 0 (not a string), strings, and job DNE at arg */
@@ -812,6 +856,12 @@ kill_builtin(char * jid) {
     }
 }
 
+/* The stop built-in function implementation.
+ * If an improper argument is given, print the corresponding error
+ * message. Otherwise, change the job status to STOPPED and give the
+ * job the SIGSTOP signal. If the job was in the FOREGROUND state,
+ * save the termstate of the job.
+ */
 static void
 stop(char *jid) {
     /* Error handling for stop: No arg, 0 (not a string), strings, and job DNE at arg */
@@ -838,6 +888,16 @@ stop(char *jid) {
     return;
 }
 
+/* The cd built-in function implementation.
+ * Accepts all arguments, but only changes it if the following
+ * arguments are added:
+ *  -
+ *  ~
+ *  valid abs/rel path
+ *  no arg
+ * 
+ * Also stores the last working directory for use with "cd -".
+ */
 static void
 change_directory(char * path) {
     /* Temporarily creates room for the last path (pre-cd) 
@@ -872,6 +932,10 @@ change_directory(char * path) {
     }
 }
 
+/* A helper to the built-in history implementation.
+ * Expands the first argument if it follows the
+ * !!, !n, !-n, or !string format and returns it.
+ */
 static char *
 hist_expansion(char * to_expand) {
     char * expanded;
@@ -885,6 +949,10 @@ hist_expansion(char * to_expand) {
     return NULL;
 }
 
+/* The history built-in function implementation.
+ * Takes all entries currently stored in the history list
+ * and prints them.
+ */
 static void 
 history_builtin(void) {
     for (int i = history_base; i < history_length + 1; i++) {

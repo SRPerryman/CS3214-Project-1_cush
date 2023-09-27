@@ -51,7 +51,7 @@ sendline("history")
 expect("     1  history\r\n     2  echo hello\r\n     3  echo hello\r\n     4  history\r\n     5  echo hello\r\n     6  echo hello\r\n     7  history\r\n     8  !\r\n     9  history", "History didn't work properly")
 
 # Using arrow keys
-# console.send(b"^[[A"b"^[[A"b"^[[A"b"^[[A"b"^[[A"b"^[[A"b"^[[B"b"\n")
-# expect("hello", "Arrow or Enter didn't send")
+sendline("[A[A[A[A[A[A[B")
+expect("hello", "Arrow or Enter didn't send")
 
 test_success()

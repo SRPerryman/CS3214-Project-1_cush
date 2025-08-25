@@ -1,3 +1,8 @@
+IMPORTANT NOTICE: 
+This project was created for academic purposes as part of CS3214 at Virginia Tech (Spring 2023). 
+Please do not copy this code for use in your own coursework. Doing so may violate your university's academic integrity policies.
+
+
 Student Information
 -------------------
 Kevin Chen (kchen03)
